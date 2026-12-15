@@ -1,7 +1,27 @@
 {
-  "_comment": "Team settings. The admin edits this file ONCE before publishing the plugin to the team. Users only enter their email.",
+  "_comment": "Team policy. The admin edits this file once before publishing. Users only enter their email (and may override org/project in the plugin options).",
   "ado_org": "davidgadyan92",
   "ado_project": "shield.ai",
-  "in_progress_state": "Doing",
-  "work_item_types": ["Issue", "User Story", "Product Backlog Item", "Bug", "Task"]
+  "eligible": {
+    "work_item_types": ["Issue", "User Story", "Product Backlog Item", "Bug"],
+    "state_category": "Proposed",
+    "require_repo_tag": true
+  },
+  "states": {
+    "active": "auto",
+    "review": "auto"
+  },
+  "review": {
+    "max_fix_cycles": 2
+  },
+  "approvals": {
+    "plan": true,
+    "delivery": true
+  },
+  "protected_branches": ["main", "master", "develop", "release"],
+  "branch_prefix": "ticket/",
+  "checks": {
+    "timeout_seconds": 900,
+    "output_chars": 6000
+  }
 }

@@ -4,7 +4,7 @@
 |---|---|
 | Client | i-payout |
 | Prepared by | David Gadyan |
-| Version | 1.0 — 15 Dec 2026 |
+| Version | 2.0 — 15 Dec 2026 (aligned with `ai_software_factory_specification.md`, see `SPEC_COMPLIANCE.md`) |
 | Source | `docs/contract.md`, `docs/i-payout_phase1_proposal.pdf` (9 Dec 2026) |
 | Price / time | USD 1,500 fixed · 5 working days |
 
@@ -88,42 +88,21 @@ Claude sessions share no other state.
 
 ---
 
-## 5. Workflow
+## 5. Workflow (state machine in `plugins/ipayout/scripts/lib/runs.mjs`)
 
-### 5.1 `/ipayout:ado-check` — "am I connected to the right board?"
-Prints a PASS/FAIL table: signed-in identity, organization, project, team board, work item types and
-states, repositories visible, local git remote. Run once after install and whenever something looks wrong.
+| Stage | Who | Gate |
+|---|---|---|
+| 1 Ticket — pick or read; ask when several candidates | Claude + `ado` | read-only |
+| 2 Requirements — Definition of Ready; questions to author on user's OK | Claude | stops as `needs-info` |
+| 3 Repository — `repo:` tag, confirm when unsure | Claude + `ado` | read-only |
+| 4 Plan — changes, checks, risks | Claude | **user approves** (`run_approve plan`, confirmation dialog) |
+| 5 Implement — isolated worktree on `ticket/<id>-<slug>` | Claude + `factory` | edits allowed only in this state |
+| 6 Checks — allowlisted commands, real exit codes | `factory` | must pass to reach review |
+| 7 Review — independent read-only subagent, ≤ 2 fix cycles | reviewer | `approved` required |
+| 8 Delivery — commit, push, draft PR linked, review state, comment | `factory` + `ado` | **user approves** (`run_approve delivery`) |
 
-### 5.2 `/ipayout:board` — what needs attention
-Lists, for the configured project:
-1. New unassigned Issues (with their `repo:` tag; flags tickets with no tag).
-2. Tickets claimed by Claude (`claude-active`) and who holds them.
-3. `needs-info` tickets where the author has replied since Claude's question.
-4. Stale claims: `claude-active` for > 24 h with no PR.
-5. Open draft PRs created from tickets.
-
-### 5.3 `/ipayout:ticket <id>` — ticket to draft PR
-1. **Read** the work item (title, description, acceptance criteria, tags, comments, author).
-2. **Claim** — stop if assigned to someone else or already tagged `claude-active`. Otherwise assign to the
-   current user, set state to the "in progress" state, add tag `claude-active`, comment "Claimed by Claude
-   Code for <user>".
-3. **Route** — read the `repo:<name>` tag; find that repo in Azure Repos; ensure a local clone (clone next
-   to the current folder if missing). No tag → ask the author, `needs-info`, stop.
-4. **Readiness check** — score the ticket against the Definition of Ready (§6). If not ready: post one
-   comment that @mentions the author with numbered, specific questions; add tag `needs-info`; remove
-   `claude-active`; stop.
-5. **Overlap check** — list open PRs in the repo; warn if they touch the same files.
-6. **Plan** → **code** on branch `ticket/<id>-<slug>` → **run tests** (from the repo's `CLAUDE.md`).
-7. **Review** — Reviewer subagent checks the diff against `POLICIES.md`; up to 3 fix rounds.
-8. **Draft PR** — push branch, open **draft** PR to the default branch, link the work item, PR body =
-   summary, test evidence, Reviewer verdict, open risks.
-9. **Write back** — comment with the PR link, tags `in-review` (remove `claude-active`).
-
-### 5.4 `/ipayout:pr-fix <pr-id>`
-Reads unresolved PR threads (and failed build status if present), fixes on the same branch, re-runs tests
-and the Reviewer, pushes, replies to each thread with what changed.
-
----
+Every step is checkpointed and every tool call is audited (`/ipayout:runs`). Interrupted runs resume without
+duplicating remote actions. `/ipayout:pr-fix` runs the same stages for PR review comments.
 
 ## 6. Definition of Ready (used by the readiness check)
 
@@ -139,20 +118,11 @@ Questions to the author are short, numbered, and answerable in one line each.
 ---
 
 ## 7. Status mapping
-
-| Step | Basic process (shield.ai demo) | Agile process | Tag |
-|---|---|---|---|
-| New | To Do | New | — |
-| Claimed by Claude | Doing | Active | `claude-active` |
-| Waiting for author | Doing (unchanged) | Active | `needs-info` |
-| Draft PR open | Doing | Resolved | `in-review` |
-| Merged | Done (human) | Closed (human) | — |
-
-Repository routing tag: `repo:<exact Azure Repos name>`.
-The mapping lives in one file (`plugins/ipayout/reference/CONVENTIONS.md`) so the
-client can change it without touching the commands.
-
----
+Never hard-coded. Claude reads the work item type's states and maps by category: **active** = first
+`InProgress` state (Basic: Doing, Agile: Active, Scrum: Committed); **review** = first `Resolved` state if the
+process has one (Agile/CMMI: Resolved), else the active state + tag `in-review`. Done/Closed is set by humans
+after merge. Tags: `repo:<name>` (routing), `claude-active`, `needs-info`, `in-review`. Overrides in
+`plugins/ipayout/config.json` → `states`.
 
 ## 8. Security and safety
 
@@ -162,7 +132,7 @@ client can change it without touching the commands.
 | Secrets committed | `guard.py` blocks writes containing private keys, connection strings, AWS/Azure keys, PATs. Reviewer policy P2. |
 | Destructive git | Hook blocks `git push --force`, pushes to `main`/`master`/`develop`, `git reset --hard` on shared branches, PR completion/merge. |
 | Payout code | Files under paths matching `payout`, `ledger`, `settlement`, `fee` are flagged; PR body marks them "payout-critical — needs 2 human approvals". |
-| Wrong board / wrong account | `/ipayout:ado-check` shows identity + org + project before any run; `/ticket` refuses to run if project ≠ configured project. |
+| Wrong board / wrong account | `/ipayout:setup` shows identity + org + project before any run; `/ticket` refuses to run if project ≠ configured project. |
 | Two developers, same ticket | Claim rule: assignee + `claude-active` checked before work; only pick unassigned tickets. |
 | Credentials | No tokens stored by the plugin. Browser sign-in via Microsoft (MSAL) cached by the MCP server, or a PAT kept in the OS credential store; git uses Git Credential Manager. |
 
@@ -180,7 +150,7 @@ account (@gmail/@outlook) must use `pat`.
 
 ## 10. Deliverables
 
-1. Plugin `ipayout`: `/ipayout:ado-check`, `/ipayout:board`, `/ticket`, `/pr-fix`, Reviewer subagent,
+1. Plugin `ipayout`: `/ipayout:setup`, `/ipayout:board`, `/ticket`, `/pr-fix`, Reviewer subagent,
    13 policies, safety hooks, Azure DevOps MCP connection.
 2. Marketplace repo (this repo) in Azure Repos.
 3. `CLAUDE.md` template + filled `CLAUDE.md` for 2–3 pilot repos.
@@ -189,7 +159,7 @@ account (@gmail/@outlook) must use `pat`.
 
 ## 11. Acceptance criteria
 
-1. A new user goes from nothing to a PASS on `/ipayout:ado-check` in ≤ 10 minutes following `docs/INSTALL.md`.
+1. A new user goes from nothing to a PASS on `/ipayout:setup` in ≤ 10 minutes following `docs/INSTALL.md`.
 2. `/ticket` on a vague ticket posts @author questions, sets `needs-info`, writes no code.
 3. `/ticket` on a ready ticket produces a draft PR in Azure Repos, linked to the ticket, tests passing,
    Reviewer verdict in the PR body, ticket tagged `in-review` with PR link.

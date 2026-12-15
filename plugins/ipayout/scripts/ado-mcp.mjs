@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Launches Microsoft's Azure DevOps MCP server for the team org/project in config.json.
+// Launches Microsoft's Azure DevOps MCP server for the configured org/project.
 // Sign-in: "browser" (default, Microsoft sign-in window), "azcli", or "pat" (raw token is
 // converted to the base64 "email:pat" form the server expects).
 import { spawn } from "node:child_process";
-import { loadSettings } from "./settings.mjs";
+import { loadSettings } from "./lib/settings.mjs";
 
 const ADO_MCP_VERSION = "2.11.1";
 const DOMAINS = ["core", "work", "work-items", "repositories"];
@@ -13,7 +13,7 @@ const authMap = { browser: "interactive", interactive: "interactive", azcli: "az
 const auth = authMap[s.auth.toLowerCase()] || "interactive";
 
 const env = { ...process.env, ado_mcp_project: s.project };
-delete env.IPAYOUT_ADO_PAT;
+delete env.IPAYOUT_PAT;
 if (auth === "pat") {
   if (!s.pat) {
     process.stderr.write("ipayout: sign-in method is 'pat' but no Personal Access Token is set (Plugins > ipayout > Configure).\n");

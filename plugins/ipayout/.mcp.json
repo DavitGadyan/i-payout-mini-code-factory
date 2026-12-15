@@ -4,9 +4,23 @@
       "command": "node",
       "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/ado-mcp.mjs"],
       "env": {
-        "IPAYOUT_ADO_AUTH": "${user_config.auth}",
-        "IPAYOUT_ADO_PAT": "${user_config.pat}",
-        "IPAYOUT_USER_EMAIL": "${user_config.user_email}"
+        "IPAYOUT_ADO_ORG": "${user_config.ado_org}",
+        "IPAYOUT_ADO_PROJECT": "${user_config.ado_project}",
+        "IPAYOUT_USER_EMAIL": "${user_config.user_email}",
+        "IPAYOUT_AUTH": "${user_config.auth}",
+        "IPAYOUT_PAT": "${user_config.pat}"
+      }
+    },
+    "factory": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/factory-mcp.mjs"],
+      "env": {
+        "IPAYOUT_ADO_ORG": "${user_config.ado_org}",
+        "IPAYOUT_ADO_PROJECT": "${user_config.ado_project}",
+        "IPAYOUT_USER_EMAIL": "${user_config.user_email}",
+        "IPAYOUT_AUTH": "${user_config.auth}",
+        "IPAYOUT_PAT": "${user_config.pat}",
+        "IPAYOUT_WORKSPACE": "${CLAUDE_PROJECT_DIR}"
       }
     }
   }

@@ -1,0 +1,38 @@
+// Effective settings = team policy (config.json) + per-user plugin options.
+// Plugin options that were never saved arrive empty or as a literal "${user_config.x}" — both mean "unset".
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+export const clean = (v) => {
+  const s = (v ?? "").toString().trim();
+  return s.startsWith("${") ? "" : s;
+};
+
+export function loadConfig() {
+  return JSON.parse(readFileSync(join(PLUGIN_ROOT, "config.json"), "utf8"));
+}
+
+export function loadSettings(env = process.env) {
+  const config = loadConfig();
+  const opt = (name) => clean(env[`IPAYOUT_${name}`]) || clean(env[`CLAUDE_PLUGIN_OPTION_${name}`]);
+  return {
+    config,
+    org: opt("ADO_ORG") || config.ado_org,
+    project: opt("ADO_PROJECT") || config.ado_project,
+    email: opt("USER_EMAIL"),
+    auth: (opt("AUTH") || "browser").toLowerCase(),
+    pat: opt("PAT"),
+    workspaceRoot: clean(env.IPAYOUT_WORKSPACE) || clean(env.CLAUDE_PROJECT_DIR) || process.cwd(),
+    dataDir: clean(env.IPAYOUT_DATA_DIR) || join(homedir(), ".ipayout"),
+  };
+}
+
+/** Settings with secrets removed — safe to show or log. */
+export function publicSettings(s) {
+  const { pat, config, ...rest } = s;
+  return { ...rest, pat: pat ? "set (hidden)" : "not set", policy: config };
+}

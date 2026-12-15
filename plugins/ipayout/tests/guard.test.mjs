@@ -55,3 +55,22 @@ test("hook process: exit 2 blocks, exit 0 allows", () => {
   const secret = run({ tool_name: "Write", tool_input: { file_path: "a.py", content: "AKIAABCDEFGHIJKLMNOP" } });
   assert.equal(secret.status, 2);
 });
+
+test("audit hook never fails and records tool calls for the session's run", async () => {
+  const { mkdtempSync, readFileSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const data = mkdtempSync(join(tmpdir(), "ipayout-audit-"));
+  const env = { ...process.env, IPAYOUT_DATA_DIR: data };
+  const AUDIT = fileURLToPath(new URL("../scripts/audit.mjs", import.meta.url));
+  const { RunStore } = await import("../scripts/lib/runs.mjs");
+  const { run } = new RunStore(data).start({ workItemId: 9, title: "t" });
+  const hook = (payload) => spawnSync("node", [AUDIT], { input: JSON.stringify(payload), encoding: "utf8", env });
+  assert.equal(hook({ session_id: "s1", tool_name: "mcp__plugin_ipayout_factory__run_start", tool_input: {}, tool_response: [{ type: "text", text: JSON.stringify({ run: { id: run.id } }) }] }).status, 0);
+  assert.equal(hook({ session_id: "s1", tool_name: "Read", tool_input: { file_path: "a", token: "Authorization: Bearer abc.def" }, tool_response: "x" }).status, 0);
+  assert.equal(spawnSync("node", [AUDIT], { input: "not json", env }).status, 0);
+  const log = readFileSync(join(data, "runs", `${run.id}.audit.jsonl`), "utf8");
+  assert.match(log, /"tool":"Read"/);
+  assert.doesNotMatch(log, /abc\.def/);
+  assert.ok(existsSync(join(data, "sessions", "s1.json")));
+});

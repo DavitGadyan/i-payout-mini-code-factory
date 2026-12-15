@@ -1,7 +1,7 @@
 {
   "name": "ipayout",
-  "version": "1.0.0",
-  "description": "i-payout Ticket-to-PR: reads Azure Boards tickets, asks the author when information is missing, writes and reviews the change, and opens a draft PR in Azure Repos.",
+  "version": "2.0.0",
+  "description": "i-payout AI Software Factory: one Azure Boards ticket to a tested, independently reviewed draft PR in Azure Repos, with plan and delivery approvals, isolated worktrees and an audit trail.",
   "author": {
     "name": "David Gadyan"
   },
@@ -21,7 +21,7 @@
     "auth": {
       "type": "string",
       "title": "Sign-in method",
-      "description": "browser = Microsoft work/school sign-in window (recommended). pat = Personal Access Token below (required when your organization uses personal @gmail/@outlook accounts). azcli = reuse 'az login'.",
+      "description": "browser = Microsoft work/school sign-in window (recommended). azcli = reuse your 'az login'. pat = Personal Access Token below, kept in the OS keychain (only for organizations owned by personal @gmail/@outlook accounts).",
       "options": [
         "browser",
         "azcli",
@@ -34,6 +34,18 @@
       "title": "Personal Access Token (only if sign-in method = pat)",
       "description": "Leave empty when you use browser sign-in. Scopes: Work Items Read & Write, Code Read & Write, Project and Team Read.",
       "sensitive": true,
+      "default": ""
+    },
+    "ado_org": {
+      "type": "string",
+      "title": "Organization (optional override)",
+      "description": "Leave empty to use the team setting. The part after dev.azure.com/ in your Boards URL.",
+      "default": ""
+    },
+    "ado_project": {
+      "type": "string",
+      "title": "Project (optional override)",
+      "description": "Leave empty to use the team setting.",
       "default": ""
     }
   },

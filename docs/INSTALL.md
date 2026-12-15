@@ -1,108 +1,79 @@
-# Install guide — i-payout Ticket-to-PR (Claude Desktop)
+# Install guide — i-payout AI Software Factory (Claude Desktop)
 
-Time: about 10 minutes per person. You do not need to use a terminal.
-
----
-
-## Part A — Admin, once for the whole team (15 min)
-
-1. **Put this repository in Azure Repos** in your project (for example
-   `https://dev.azure.com/<org>/<project>/_git/i-payout-mini-code-factory`).
-2. **Set the team values** in `plugins/ipayout/config.json` and commit:
-   ```json
-   { "ado_org": "<org>", "ado_project": "<project>", "in_progress_state": "Doing" }
-   ```
-   `in_progress_state`: Basic process → `Doing`, Agile/CMMI → `Active`, Scrum → `Committed`.
-3. **Ticket rule for authors**: every ticket gets the tag `repo:<exact repository name>`.
-4. *(Optional, Team/Enterprise plan — zero install for users)*: in claude.ai → Admin settings → Claude Code
-   → Managed settings, add:
-   ```json
-   {
-     "extraKnownMarketplaces": {
-       "ipayout-tools": {
-         "source": { "source": "git", "url": "https://dev.azure.com/<org>/<project>/_git/i-payout-mini-code-factory", "ref": "main" },
-         "autoUpdate": true
-       }
-     },
-     "enabledPlugins": { "ipayout@ipayout-tools": true }
-   }
-   ```
-   Then users skip Part B step 3 — the plugin appears by itself at the next start.
+Users type **no terminal commands**. Everything runs from Claude Desktop → **Code** tab.
 
 ---
 
-## Part B — Each developer (10 min)
+## Admin — once for the company
 
-### 1. Install two free tools
-| Tool | Windows | macOS |
-|---|---|---|
-| **Git** | https://git-scm.com/download/win (keep all defaults — includes Git Credential Manager) | https://git-scm.com/download/mac, then `brew install --cask git-credential-manager` |
-| **Node.js 20+** (LTS) | https://nodejs.org → LTS installer | https://nodejs.org → LTS installer |
+### Step 0 — Organization must use Microsoft Entra ID (work accounts)
+Open `https://dev.azure.com/<org>/_settings/organizationAad` (Organization settings → **Microsoft Entra**).
+- Shows a connected directory → done, go to Step 1.
+- Shows **Connect directory** (organization owned by a personal @gmail/@outlook account):
+  1. Sign in to https://portal.azure.com with the owner account. **Microsoft Entra ID** → note the
+     directory (every Azure sign-up has a free "Default Directory").
+  2. **Users → New user → Create new user** for each developer (e.g. `ai@<tenant>.onmicrosoft.com`).
+     Optional: **Custom domain names → Add** your domain (e.g. `davidgadyan.com`), add the TXT record at your
+     DNS provider, **Verify**, then use addresses like `ai@davidgadyan.com`.
+  3. Back in Azure DevOps → Microsoft Entra → **Connect directory** → pick that directory → **Connect**.
+     Boards, repos and history are kept. The owner signs out and in again.
+  4. **Organization settings → Users → Add users**: the new accounts, Access level **Basic** (first 5 free),
+     project → Contributors.
+  Each new user signs in once at `https://dev.azure.com/<org>` in a private window to set a password.
 
-Restart Claude Desktop after installing.
+### Step 1 — Publish the plugin
+1. Import this repository into Azure Repos (Repos → Import repository).
+2. Edit `plugins/ipayout/config.json`: `ado_org`, `ado_project` (everything else can stay `auto`). Commit.
+3. Each repository that tickets can target gets a `.ipayout.json` on its default branch listing the allowed
+   checks (see this repo's `.ipayout.json`) and a `CLAUDE.md` (template:
+   `plugins/ipayout/templates/CLAUDE.md.template`).
+4. Ticket authors tag tickets `repo:<repository name>`.
 
-### 2. Make a workspace folder
-Create one folder for all your work, for example `Documents/ipayout-work`. In Claude Desktop open the
-**Code** tab → **Select folder** → choose that folder. Claude clones the repositories it needs into it.
-
-### 3. Add the plugin
-In the Code tab click **+** → **Plugins** → **Add marketplace** and paste:
+### Step 2 (optional, Team/Enterprise plan) — install for everyone automatically
+claude.ai → Admin settings → Claude Code → Managed settings:
+```json
+{
+  "extraKnownMarketplaces": {
+    "ipayout-tools": { "source": { "source": "git", "url": "https://dev.azure.com/<org>/<project>/_git/<this repo>", "ref": "main" }, "autoUpdate": true }
+  },
+  "enabledPlugins": { "ipayout@ipayout-tools": true }
+}
 ```
-https://dev.azure.com/<org>/<project>/_git/i-payout-mini-code-factory
-```
-Then **Browse plugins** → **ipayout** → **Install**.
-(Typing works too: `/plugin marketplace add <url>` then `/plugin install ipayout@ipayout-tools`.)
-
-A form asks for **one value: your Azure DevOps email**. Fill it in and save. Restart the session.
-
-### 4. Sign in
-Type `/ipayout:ado-check` and press Enter.
-
-- **Option A — work/school account (most companies):** a Microsoft sign-in window opens in your browser.
-  Sign in with your work email. Done.
-- **Option B — Personal Access Token:** use this if the window says *"You can't sign in here with a personal
-  account"* (organizations owned by an @gmail/@outlook account), or if your company blocks the sign-in app.
-  1. Open `https://dev.azure.com/<org>/_usersSettings/tokens` → **New Token**.
-  2. Scopes → **Custom defined**: *Work Items: Read & write*, *Code: Read & write*, *Project and Team:
-     Read*, *Identity: Read* (under "Show all scopes"). Expiry: 90 days. **Create** and copy the token.
-  3. In Claude: **+** → **Plugins** → **Manage** → **ipayout** → **Configure**:
-     *Sign-in method* = `pat`, *Personal Access Token* = paste. Save, restart the session.
-  4. Never paste the token into the chat.
-
-### 5. Check
-`/ipayout:ado-check` prints a table. Every row must be **PASS** (WARN is OK):
-
-| Check | Result |
-|---|---|
-| Sign-in · Organization · Project · Identity · Board · Tickets · Repositories · Local git | PASS |
-
-### 6. Git sign-in (first push only)
-The first time Claude pushes a branch, Git asks you to sign in:
-- With Git Credential Manager a browser window opens — sign in with the same account.
-- With a token (Option B): username = your email, password = the token. macOS saves it in Keychain.
 
 ---
 
-## Daily use
-| You type | What happens |
+## Developer — 5 minutes
+
+1. **Install** Git (Windows: Git for Windows, defaults — includes Git Credential Manager; macOS: Git +
+   [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/releases)) and
+   **Node.js LTS** from nodejs.org. Restart Claude Desktop.
+2. **Open a workspace folder** in the Code tab (e.g. `Documents/ipayout-work`). Claude clones repositories
+   into it and works in isolated sub-folders, so your own changes are never touched.
+3. **Add the plugin** (skip if your admin did Step 2): **+** → Plugins → Add marketplace → paste the
+   repository URL → install **ipayout**. Enter **your work email** when asked. Restart the session.
+4. Type **`/ipayout:setup`**. Sign in with your work account in the browser window. All rows PASS → ready.
+
+### Daily use
+| Type | What happens |
 |---|---|
-| `/ipayout:board` | What needs attention: new tickets, tickets in progress, questions answered, draft PRs. |
-| `/ipayout:ticket 4821` | Claim → check info (asks the author if needed) → code → test → review → draft PR. |
-| `/ipayout:pr-fix 57` | After review comments on a draft PR: fix, test, push, reply on each comment. |
-| `/ipayout:ado-check` | When something looks wrong. |
+| `/ipayout:board` | Eligible tickets, work in progress, answered questions, draft PRs, unfinished runs. |
+| `/ipayout:ticket` or *"implement the next ticket"* | Pick ticket → plan (**you approve**) → code + tests → independent review → (**you approve**) → draft PR linked to the ticket. |
+| `/ipayout:pr-fix 57` | Act on PR review comments. |
+| `/ipayout:runs` | History, audit trail, resume or cancel. |
 
-You always review and merge the PR yourself. Claude never merges.
+Claude never merges. You review and merge the PR in Azure Repos.
 
----
-
-## Troubleshooting
-| Problem | Fix |
+### Troubleshooting
+| Message | Fix |
 |---|---|
-| "You can't sign in here with a personal account" | Use Option B (token). |
-| `/ipayout:...` commands are missing | **+** → Plugins → Manage: is *ipayout* enabled? Restart the session. |
-| "ado tools missing" / MCP not connected | Install Node.js 20+, restart Claude Desktop. |
-| Project FAIL | Ask the admin to check `config.json`; your account must be a member of the project. |
-| Identity FAIL "signed in as someone else" | Sign out of the other Microsoft account in the browser, restart Claude. |
-| Push fails (401/403) | Git sign-in (step 6). With a token: the token needs *Code: Read & write*. |
-| "Blocked by i-payout guard: …" | A safety rule stopped a risky action (force push, push to main, secrets, network). This is intended. |
-| Token expired | Create a new one, update it in Configure. |
+| "You can't sign in here with a personal account" | The organization is not on Entra ID yet — admin Step 0. |
+| Not authorized / project missing | Admin adds you to the organization and project. |
+| Git sign-in fails on push | Install Git Credential Manager (step 1); sign in when the window opens. |
+| "Blocked by i-payout guard" / "cannot go from … to …" | A safety gate stopped an unapproved or risky action. Intended. |
+| ipayout commands missing | **+** → Plugins → Manage → enable ipayout; check Node.js is installed. |
+
+### Fallback sign-ins (no Entra)
+Plugins → ipayout → Configure → *Sign-in method*:
+- `azcli` — reuses an `az login` session.
+- `pat` — Personal Access Token (Work Items R/W, Code R/W, Project & Team Read, Identity Read) pasted into
+  the masked field; stored in the OS keychain, never in files.

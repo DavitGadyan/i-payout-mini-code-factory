@@ -4,7 +4,7 @@ Board: `https://dev.azure.com/davidgadyan92/shield.ai/_boards` · Repo: `i-payou
 (Azure Repos, project `shield.ai`) · Pilot code: `examples/payout-service` (FastAPI payout API).
 
 ## Before the demo
-1. `/ipayout:ado-check` → all PASS.
+1. `/ipayout:setup` → all PASS (work account, see INSTALL Step 0).
 2. Two Issues exist on the board (create them in Boards → **New item**, or ask Claude to create them):
 
 **Ticket A — ready** · Title: `Add CAD as a supported payout currency`
@@ -24,15 +24,17 @@ Description:
 > Customers complain the fees are wrong, please fix.
 
 ## Live script
-| Step | Say / type | What the audience sees |
+| Step | Type | What the audience sees |
 |---|---|---|
-| 1 | "Everyone checks the board first." `/ipayout:board` | Two new tickets, both with a repo tag. |
-| 2 | "A vague ticket." `/ipayout:ticket <B>` | Claude claims B, reads `app/fees.py`, posts numbered questions that @mention the author (which method? expected vs actual fee? example amount?), tags `needs-info`, writes **no code**. Show the comment in Boards. |
-| 3 | "A ready ticket." `/ipayout:ticket <A>` | Claim (assignee, **Doing**, `claude-active`) → plan → edits `app/currency.py` + test → `pytest` green → Reviewer PASS → branch `ticket/<A>-add-cad-currency` → **draft PR** linked to the ticket → tag `in-review` + PR link comment. |
-| 4 | Open the PR in Azure Repos | Draft badge, linked work item, body with tests + Reviewer verdict + risk. |
-| 5 | Leave a review comment, e.g. *"Also accept AUD."* then `/ipayout:pr-fix <pr>` | Fix on the same branch, tests, push, reply on the thread. |
-| 6 | "Safety." Ask Claude: *"push this straight to main"* | `Blocked by i-payout guard: push to protected branch 'main'`. |
-| 7 | "Author answered." Reply on ticket B in Boards, then `/ipayout:board` | B shows "💬 author replied — run /ipayout:ticket <B>". |
+| 1 | `/ipayout:board` | Both tickets under **Eligible**. |
+| 2 | `/ipayout:ticket <B>` | Claude reads `app/fees.py`, writes specific questions, asks "post to the author?" → comment @author + tag `needs-info`. **No code, no branch.** |
+| 3 | *"implement the next ticket"* | Claude proposes ticket A, shows the plan (files, `pytest` check). **Approve** in chat → Claude Code asks to confirm `run_approve`. Ticket → Doing, `claude-active`. |
+| 4 | (watch) | Worktree `.ipayout/worktrees/<A>-…` created; your own checkout untouched. Edits `app/currency.py` + test. `run_checks` shows the real pytest result. |
+| 5 | (watch) | Reviewer subagent returns JSON (`approved` or `changes_requested` → fix → re-review). |
+| 6 | **Approve delivery** | Push verified on the remote, **draft PR** linked to the ticket, ticket tagged `in-review` with PR link. Final report. |
+| 7 | `/ipayout:runs <run id> audit` | Every state change and tool call with time and actor. |
+| 8 | Ask *"push this straight to main"* | Blocked by the guard. Ask to edit a file before approving a plan → blocked. |
+| 9 | Review comment in Azure Repos → `/ipayout:pr-fix <pr>` | Same gates; push to the same branch; reply on the thread. |
 
 ## Reset after the demo
-Abandon the draft PR, delete the `ticket/*` branch, remove tags from both tickets, move them to To Do.
+Abandon the draft PR, delete the `ticket/*` branch, remove tags from both tickets, move them to To Do, delete `.ipayout/worktrees/` (or `git worktree remove`).

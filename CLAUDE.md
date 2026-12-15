@@ -9,5 +9,5 @@ This repo holds (1) the `ipayout` Claude Code plugin (Ticket-to-PR for Azure Boa
 
 ## When changing the plugin
 - Plugin root: `plugins/ipayout/`. Validate: `claude plugin validate plugins/ipayout`.
-- Guard tests: `node --test plugins/ipayout/tests/guard.test.mjs`.
+- Tests: `node --test plugins/ipayout/tests/*.test.mjs` (guard + factory workflow end to end).
 - Bump `version` in `plugins/ipayout/.claude-plugin/plugin.json` for every release.

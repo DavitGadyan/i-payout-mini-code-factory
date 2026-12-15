@@ -1,0 +1,80 @@
+# Compliance — AI Software Factory specification v0.1 vs ipayout plugin v2.0.0
+
+Source: `docs/ai_software_factory_specification.md`. Status: **Done** = implemented and tested,
+**Done (live)** = implemented, verified only against real Azure DevOps, **Adapted** = same requirement met with a
+different component, **Open** = not in this version.
+
+## Architecture (spec §5–6)
+| Spec | Plugin | Status |
+|---|---|---|
+| VS Code extension UI | Claude Code plugin — runs in Claude Desktop (Code tab), the Claude Code VS Code extension and the CLI. Skills = commands, chat = natural language, permission prompts = approvals | Adapted |
+| Local Python agent runtime + LangGraph | `factory` MCP server (`scripts/factory-mcp.mjs`, Node, zero deps) owns the state machine, checkpoints, gates and audit; Claude Code is the agent loop | Adapted |
+| MCP client + Azure DevOps MCP | Claude Code is the MCP client; Microsoft `@azure-devops/mcp@2.11.1` (`ado`) + narrow local `factory` tools | Done |
+| LLM provider configurable | Users' Claude seats; model chosen in Claude; reviewer `model` set in `agents/reviewer.md` | Done |
+| SQLite state | JSON checkpoints (atomic write) + JSONL audit in `~/.ipayout/runs` | Adapted |
+| Identity: Entra ID | Browser (Entra) sign-in per user; fallbacks azcli / PAT in OS keychain | Done |
+
+## Agents (spec §7)
+| Role | Where | Status |
+|---|---|---|
+| 7.1 Ticket discovery | `skills/ticket` step 1, `skills/board`; eligible filter in `config.json`; asks the user when several candidates; no state change during discovery | Done (live) |
+| 7.2 Repository discovery | `repo:` tag → `repo_repository`; asks when uncertain; `workspace_prepare` only inside the workspace root | Done |
+| 7.3 Planning (structured) | `run_update plan` requires summary, acceptanceCriteria, changes, checks; risks, questions | Done |
+| 7.4 Development | isolated worktree + `ticket/<id>-<slug>` branch; edits gated to approved states | Done |
+| 7.5 Independent reviewer | `agents/reviewer.md`: read-only, no shell, own evidence via `git_diff` + recorded checks; JSON decision `approved/changes_requested/needs_human_review`, severities, file/line, AC coverage | Done |
+| 7.6 Fix/re-review loop, limit 2 | `review_record` counts cycles, `config.review.max_fix_cycles` (2); over limit → `blocked`, no PR | Done |
+| 7.7 Delivery | `git_push` only after approved review + delivery approval, verified with `ls-remote`; draft PR linked via `workItems`; review state from process | Done (push tested locally; PR live) |
+
+## Workflow (spec §8–9)
+| Spec | Plugin | Status |
+|---|---|---|
+| Explicit state machine, validated transitions, actor/time/reason | `scripts/lib/runs.mjs` (`STATES`, `NEXT`, `transition`) | Done |
+| No hard-coded process states | mapping by state category from `get_type` (`reference/CONVENTIONS.md`) | Done (live) |
+| Active state only after plan approval; review state only after PR; never Done | `skills/ticket` steps 4 and 8 | Done (live) |
+| Failed update reported, not claimed | `workItemUpdates[{ok:false}]` shown as FAILED in `run_get` report | Done |
+
+## Tools and permissions (spec §10)
+| Spec | Plugin | Status |
+|---|---|---|
+| ADO: query/read/update work items, repo metadata, create PR, link | `ado` tools `wit_*`, `repo_*` | Done (live) |
+| Local tools: files, git status/diff, branch, commit, push, allowlisted checks | `factory`: `workspace_prepare`, `git_diff`, `git_commit`, `git_push`, `run_checks`; checks allowlisted from default-branch `.ipayout.json` + user-approved plan | Done |
+| No unrestricted shell for git | guard blocks shell git writes inside run workspaces | Done |
+| Least privilege by stage | read-only until plan approval; edits only in worktree while implementing; push/PR only after delivery approval | Done |
+
+## Security (spec §11)
+| # | Plugin | Status |
+|---|---|---|
+| 1–3 own identity, ADO permissions, no shared/hard-coded token | per-user sign-in; nothing stored in the repo | Done |
+| 4 tokens only in OS store | PAT option is `sensitive` (keychain); git auth passed via env, not command line | Done |
+| 5 never log secrets | `redact()` on all audit lines | Done |
+| 6–8 workspace roots, isolated branches, no shared working tree | worktree per run under the workspace root; user checkout untouched | Done |
+| 9 constrain commands | allowlisted checks, guard for network/credential/destructive commands | Done |
+| 10–11 prompt injection | untrusted-data rule in every skill and the reviewer; network blocked; gates are deterministic hooks, not prompts | Done |
+| 12 confirm high-impact | `run_approve` forces a Claude Code confirmation dialog | Done |
+| 13 audit trail | PostToolUse hook logs every tool call of an active run + factory events | Done |
+| 14 cancel / safe stop | `run_cancel`, `/ipayout:runs` | Done |
+| 15 configurable policy | `config.json` (eligible filter, states, approvals, review limit, protected branches, timeouts) + managed settings | Done |
+
+## Acceptance tests (spec §14.2)
+| AT | Verified by | Status |
+|---|---|---|
+| 01 Authentication | `/ipayout:setup` with a work account | Open — needs the Entra account (INSTALL Step 0) |
+| 02 Ticket retrieval | live run | Open (live) |
+| 03 Ambiguous ticket → ask | skill rule | Open (live) |
+| 04 Repository selection | skill rule | Open (live) |
+| 05 No edits before plan approval | `tests/factory.test.mjs` | Done |
+| 06 Preserve uncommitted user work | `tests/factory.test.mjs` | Done |
+| 07 Isolated branch + recorded checks | `tests/factory.test.mjs` | Done |
+| 08 Reviewer on actual diff, structured | `tests/factory.test.mjs` (gate), live (agent) | Done / live |
+| 09 Changes requested → re-review | `tests/factory.test.mjs` | Done |
+| 10 Review exhaustion → blocked, no PR | `tests/factory.test.mjs` | Done |
+| 11 No push/PR before delivery approval | `tests/factory.test.mjs` | Done |
+| 12 PR in correct repo, linked | push: `tests/factory.test.mjs`; PR: live | Partly done |
+| 13 Work item → review state + PR ref | live | Open (live) |
+| 14 Failure truthfulness | `tests/factory.test.mjs` (failed update shown as FAILED) | Done |
+| 15 Recovery | `tests/factory.test.mjs` + `/ipayout:runs` resume rules | Done |
+
+## Not in this version
+- A custom VS Code extension and a Python/LangGraph runtime (replaced as described above).
+- Container isolation for checks (worktree + timeouts + allowlist instead).
+- Retention policy for audit logs (files kept until deleted).

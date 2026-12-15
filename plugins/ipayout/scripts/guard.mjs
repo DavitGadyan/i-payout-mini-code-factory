@@ -3,6 +3,9 @@
 // Reads the hook JSON on stdin. Exit 2 + stderr = block the tool call. Exit 0 = allow.
 // Node only (no Python needed), so it runs the same on Windows and macOS.
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { loadSettings } from "./lib/settings.mjs";
+import { EDITABLE, RunStore } from "./lib/runs.mjs";
 
 const PROTECTED = ["main", "master", "develop", "release"];
 
@@ -76,6 +79,65 @@ export function checkAdo(tool, input) {
   return null;
 }
 
+// ---------- workflow gates (AI Software Factory spec: AT-05, AT-06, AT-11, section 10.3) ----------
+const GIT_WRITE = /\bgit\b[^|;&]*\b(commit|push|merge|rebase|reset|checkout|switch|worktree|stash|clean|cherry-pick|revert|am|tag)\b|\bgit\b[^|;&]*\bbranch\b[^|;&]*\s-[dDmM]\b/;
+const SHELL_WRITE = /(^|[^>])>{1,2}(?!&)|\btee\b|\bsed\s+-i|\b(rm|mv|cp|touch|truncate|mkdir)\s/;
+
+/** Returns a block reason, or null. `ask` results are returned as {ask: reason}. */
+export function checkGates({ tool, input, cwd }, store, policy) {
+  const fileTools = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
+  if (fileTools[tool]) {
+    const path = input[fileTools[tool]];
+    if (!path) return null;
+    const hit = store.findByPath(resolve(cwd || ".", path));
+    if (!hit) return null;
+    if (hit.where === "worktree" && !EDITABLE.includes(hit.run.state)) {
+      return `run ${hit.run.id} is in state '${hit.run.state}'. Files can be edited only after the user approves the plan and before delivery`;
+    }
+    if (hit.where === "main" && EDITABLE.includes(hit.run.state)) {
+      return `this is the user's own checkout. Edit the run worktree instead: ${hit.run.workspace.worktree}`;
+    }
+    return null;
+  }
+  if (tool === "Bash" || tool === "PowerShell") {
+    const cmd = String(input.command || "");
+    for (const run of store.list({ active: true })) {
+      const ws = run.workspace;
+      if (!ws) continue;
+      const touches = [ws.worktree, ws.mainPath].some((p) => (cwd && resolve(cwd).startsWith(p)) || cmd.includes(p));
+      if (!touches) continue;
+      if (GIT_WRITE.test(cmd)) return "git changes for a run go through the factory tools (git_commit, git_push), not the shell";
+      const inWorktree = (cwd && resolve(cwd).startsWith(ws.worktree)) || cmd.includes(ws.worktree);
+      if (inWorktree && !EDITABLE.includes(run.state) && SHELL_WRITE.test(cmd)) {
+        return `run ${run.id} is in state '${run.state}'. No file changes before plan approval or after review`;
+      }
+    }
+    return null;
+  }
+  const name = tool.split("__").pop();
+  if (tool.includes("_ado__") && name === "repo_pull_request_write" && input.action === "create") {
+    const src = String(input.sourceRefName || "").replace(/^refs\/heads\//, "");
+    const run = store.list({ active: true }).find((r) => r.workspace?.branch === src);
+    if (!run || run.state !== "creating_pull_request") {
+      return "a PR is created only for a run whose branch was pushed after review approval and delivery approval (state creating_pull_request)";
+    }
+    return null;
+  }
+  if (tool.includes("_factory__") && name === "run_approve") {
+    const gate = input.gate === "delivery" ? "delivery" : "plan";
+    if (policy.approvals?.[gate] === false) return null;
+    let detail = "";
+    try {
+      const run = store.get(input.runId);
+      detail = gate === "plan"
+        ? `Work item #${run.workItemId}: ${run.plan?.summary || ""}\nChecks: ${(run.plan?.checks || []).map((c) => c.run).join(" | ")}`
+        : `Work item #${run.workItemId}: push ${run.workspace?.branch} and open a draft PR. Review: ${run.review?.decision}.`;
+    } catch { /* show generic text */ }
+    return { ask: `APPROVAL NEEDED (${gate}). ${detail}\n${input.summary || ""}` };
+  }
+  return null;
+}
+
 function main() {
   let data;
   try {
@@ -92,7 +154,15 @@ function main() {
   else if (tool === "MultiEdit") reason = checkContent((input.edits || []).map((e) => e.new_string || "").join("\n"));
   else if (tool.startsWith("mcp__")) reason = checkAdo(tool, input);
   if (reason) block(reason);
+
+  const settings = loadSettings();
+  const gate = checkGates({ tool, input, cwd: data.cwd }, new RunStore(settings.dataDir), settings.config);
+  if (gate && typeof gate === "object") {
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: gate.ask } }));
+    process.exit(0);
+  }
+  if (gate) block(gate);
   process.exit(0);
 }
 
-if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("guard.mjs")) main();
+if (process.argv[1]?.endsWith("guard.mjs")) main();

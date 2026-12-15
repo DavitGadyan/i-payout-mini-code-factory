@@ -1,0 +1,320 @@
+#!/usr/bin/env node
+// i-payout "factory" MCP server (stdio, zero dependencies).
+// Narrow local tools for the AI Software Factory workflow: run state machine + audit, isolated worktree,
+// allowlisted checks, diff, commit, push. Azure Boards/Repos calls go through Microsoft's "ado" MCP server.
+import { createHash } from "node:crypto";
+import { createInterface } from "node:readline";
+import { loadSettings, publicSettings } from "./lib/settings.mjs";
+import { RunError, RunStore, TERMINAL } from "./lib/runs.mjs";
+import * as G from "./lib/git.mjs";
+
+const settings = loadSettings();
+const store = new RunStore(settings.dataDir);
+const policy = settings.config;
+
+const hashDiff = (run) => createHash("sha256").update(G.diff(run)).digest("hex").slice(0, 16);
+const need = (cond, msg) => { if (!cond) throw new RunError(msg); };
+
+function report(run) {
+  const last = latestChecks(run);
+  const lines = [
+    `Run ${run.id} — ${run.state.toUpperCase()}`,
+    `Work item: #${run.workItemId} ${run.title || ""} (${run.org}/${run.project})`,
+    `Repository: ${run.workspace?.repo || run.repo?.name || "-"}  Branch: ${run.workspace?.branch || "-"}`,
+    `Plan approved: ${run.approvals.plan ? `yes (${run.approvals.plan.at})` : "no"}`,
+    `Checks: ${last.length ? last.map((c) => `${c.name} ${c.passed ? "passed" : `FAILED (exit ${c.exitCode})`}`).join(", ") : "not run"}`,
+    `Review: ${run.review.decision || "not run"} after ${run.review.cycles} fix cycle(s)`,
+    `Delivery approved: ${run.approvals.delivery ? "yes" : "no"}`,
+    `Commit: ${run.commit?.sha || "-"}`,
+    `Push: ${run.push ? (run.push.ok ? `ok (${run.push.sha})` : `FAILED: ${run.push.error}`) : "not done"}`,
+    `PR: ${run.pr ? run.pr.url : "not created"}`,
+    `Work item updates: ${run.workItemUpdates.length ? run.workItemUpdates.map((u) => `${u.action} ${u.ok ? "ok" : `FAILED: ${u.detail}`}`).join("; ") : "none"}`,
+  ];
+  if (run.error) lines.push(`Problem: ${run.error}`);
+  return lines.join("\n");
+}
+
+function latestChecks(run) {
+  const byName = new Map();
+  for (const c of run.checks) byName.set(c.name, c);
+  return [...byName.values()];
+}
+
+const TOOLS = {
+  status: {
+    description: "Show the effective settings (organization, project, user, sign-in method), prerequisites (git, node, Git Credential Manager, az) and active runs. Read-only. Call this first.",
+    schema: {},
+    run() {
+      const v = (cmd, args) => { const r = G.sh(cmd, args, { timeout: 15_000 }); return r.code === 0 ? (r.out.split("\n")[0] || "ok") : null; };
+      const win = process.platform === "win32";
+      return {
+        settings: publicSettings(settings),
+        prerequisites: {
+          node: process.version,
+          git: v("git", ["--version"]),
+          gitCredentialManager: v("git", ["credential-manager", "--version"]),
+          azCli: settings.auth === "azcli" ? v(win ? "az.cmd" : "az", ["version", "-o", "tsv"]) : "not needed",
+        },
+        workspaceRoot: settings.workspaceRoot,
+        activeRuns: store.list({ active: true }).map((r) => ({ id: r.id, workItemId: r.workItemId, state: r.state, updated: r.updated })),
+      };
+    },
+  },
+
+  run_start: {
+    description: "Start (or resume) a run for one work item. Returns the existing active run for the same work item instead of creating a duplicate.",
+    schema: { workItemId: { type: "number" }, title: { type: "string" }, kind: { type: "string", enum: ["ticket", "pr_fix"] }, prId: { type: "number" }, required: ["workItemId", "title"] },
+    run(a) {
+      return store.start({ workItemId: a.workItemId, title: a.title, kind: a.kind || "ticket", prId: a.prId, org: settings.org, project: settings.project, user: settings.email });
+    },
+  },
+
+  run_update: {
+    description: "Record workflow facts and move the run to the next state. Fields: repo {name,id,remoteUrl,defaultBranch} (in discovering_repository), plan {summary,acceptanceCriteria[],changes[],checks[{name,run,cwd}],risks[],questions[]} (in planning), pr {id,url} (in creating_pull_request), workItemUpdate {action,ok,detail}, note. `to` = next state; invalid transitions are rejected.",
+    schema: { runId: { type: "string" }, to: { type: "string" }, reason: { type: "string" }, repo: { type: "object" }, plan: { type: "object" }, pr: { type: "object" }, workItemUpdate: { type: "object" }, note: { type: "string" }, required: ["runId"] },
+    run(a) {
+      const run = store.get(a.runId);
+      if (a.repo) { need(["discovering_repository", "blocked"].includes(run.state), "repo can only be set during discovering_repository"); run.repo = a.repo; }
+      if (a.plan) {
+        need(run.state === "planning", "plan can only be set in state planning");
+        for (const k of ["summary", "acceptanceCriteria", "changes", "checks"]) need(a.plan[k], `plan.${k} is required`);
+        run.plan = a.plan;
+      }
+      if (a.pr) { need(run.state === "creating_pull_request", "pr can only be set in creating_pull_request"); need(a.pr.id && a.pr.url, "pr.id and pr.url are required (from the tool result)"); run.pr = a.pr; }
+      if (a.workItemUpdate) run.workItemUpdates.push({ ...a.workItemUpdate, at: new Date().toISOString() });
+      if (a.note) store.audit(run.id, { actor: "agent", event: "note", note: a.note });
+      store.save(run);
+      if (a.to) {
+        if (a.to === "planning") need(run.repo || run.kind === "pr_fix" || run.state === "awaiting_plan_approval", "set repo first");
+        if (a.to === "awaiting_plan_approval") need(run.plan, "set plan first");
+        if (a.to === "updating_work_item" && run.kind === "ticket") need(run.pr, "set pr first (only after the PR tool confirmed success)");
+        if (a.to === "completed") need(run.workItemUpdates.length > 0, "record the work item update result first (ok or failed)");
+        store.transition(run, a.to, { actor: "agent", reason: a.reason });
+      }
+      return { state: run.state, run: store.get(run.id) };
+    },
+  },
+
+  run_approve: {
+    description: "Record the USER's approval of a gate: 'plan' (before any file is edited) or 'delivery' (before push and PR). Only call after the user explicitly approved in chat; Claude Code also asks the user to confirm this call.",
+    schema: { runId: { type: "string" }, gate: { type: "string", enum: ["plan", "delivery"] }, summary: { type: "string" }, required: ["runId", "gate", "summary"] },
+    run(a) {
+      const run = store.get(a.runId);
+      if (a.gate === "plan") {
+        need(run.state === "awaiting_plan_approval" && run.plan, "plan approval needs state awaiting_plan_approval with a plan");
+        run.approvals.plan = { by: settings.email || "user", at: new Date().toISOString(), summary: a.summary };
+        store.save(run);
+        store.transition(run, "preparing_workspace", { actor: "user", reason: "plan approved", force: true });
+      } else {
+        need(run.state === "awaiting_delivery_approval" && run.review.decision === "approved", "delivery approval needs an approved review (state awaiting_delivery_approval)");
+        run.approvals.delivery = { by: settings.email || "user", at: new Date().toISOString(), summary: a.summary };
+        store.save(run);
+        store.audit(run.id, { actor: "user", event: "delivery_approved" });
+      }
+      return { state: run.state, approvals: run.approvals };
+    },
+  },
+
+  workspace_prepare: {
+    description: "Create the isolated worktree and task branch for the run (clones the repo into the workspace if missing). Never touches the user's own checkout. Idempotent.",
+    schema: { runId: { type: "string" }, repo: { type: "string" }, remoteUrl: { type: "string" }, defaultBranch: { type: "string" }, branch: { type: "string" }, required: ["runId", "repo", "remoteUrl", "defaultBranch"] },
+    run(a) {
+      const run = store.get(a.runId);
+      need(run.state === "preparing_workspace" || (run.workspace && run.state !== "completed"), "workspace is prepared after plan approval (state preparing_workspace)");
+      const ws = G.prepareWorkspace({ settings, run, repo: a.repo, remoteUrl: a.remoteUrl, defaultBranch: a.defaultBranch, branch: a.branch });
+      run.workspace = ws;
+      store.save(run);
+      store.audit(run.id, { actor: "factory", event: "workspace_prepared", worktree: ws.worktree, branch: ws.branch, reused: ws.reused });
+      if (run.state === "preparing_workspace") store.transition(run, "implementing", { actor: "factory", reason: "worktree ready", force: true });
+      return { state: run.state, ...ws, editHere: ws.worktree };
+    },
+  },
+
+  run_checks: {
+    description: "Run the allowlisted checks (repo .ipayout.json on the default branch + checks in the approved plan) in the worktree, with timeouts. Records real exit codes and output.",
+    schema: { runId: { type: "string" }, names: { type: "array", items: { type: "string" } }, required: ["runId"] },
+    run(a) {
+      const run = store.get(a.runId);
+      need(["implementing", "running_checks", "changes_requested"].includes(run.state), `checks run while implementing (state is ${run.state})`);
+      const checks = G.allowedChecks(run).filter((c) => !a.names?.length || a.names.includes(c.name));
+      need(checks.length, "no allowlisted checks. Add checks to the plan (user-approved) or .ipayout.json on the default branch");
+      if (run.state !== "running_checks") store.transition(run, "running_checks", { actor: "factory" });
+      const results = checks.map((c) => G.runCheck(run, c, { timeoutSeconds: policy.checks.timeout_seconds, outputChars: policy.checks.output_chars }));
+      const fresh = store.get(run.id);
+      fresh.checks.push(...results);
+      fresh.checkedDiff = hashDiff(fresh);
+      store.save(fresh);
+      for (const r of results) store.audit(run.id, { actor: "factory", event: "check", name: r.name, command: r.command, exitCode: r.exitCode, durationMs: r.durationMs });
+      const allPassed = results.every((r) => r.passed);
+      store.transition(fresh, allPassed ? "reviewing" : "implementing", { actor: "factory", reason: allPassed ? "all checks passed" : "checks failed" });
+      return { allPassed, state: fresh.state, results };
+    },
+  },
+
+  git_diff: {
+    description: "Diff of the run worktree against the base branch (committed + uncommitted, including new files). Read-only. Used by the reviewer.",
+    schema: { runId: { type: "string" }, stat: { type: "boolean" }, required: ["runId"] },
+    run(a) {
+      const run = store.get(a.runId);
+      need(run.workspace, "no workspace yet");
+      return { base: `${run.workspace.remote}/${run.workspace.base}`, files: G.changedFiles(run), diff: G.diff(run, { stat: !!a.stat }) };
+    },
+  },
+
+  review_record: {
+    description: "Record the independent reviewer's structured decision: approved | changes_requested | needs_human_review, with findings [{severity,file,line,problem,fix}] and acceptance coverage. Enforces the fix-cycle limit.",
+    schema: { runId: { type: "string" }, decision: { type: "string", enum: ["approved", "changes_requested", "needs_human_review"] }, findings: { type: "array" }, acceptance: { type: "array" }, summary: { type: "string" }, required: ["runId", "decision", "summary"] },
+    run(a) {
+      const run = store.get(a.runId);
+      need(run.state === "reviewing", "review is recorded in state reviewing (after checks passed)");
+      const current = hashDiff(run);
+      need(current === run.checkedDiff, "code changed after the last checks — run checks again before review");
+      run.review = { ...run.review, decision: a.decision, findings: a.findings || [], acceptance: a.acceptance || [], summary: a.summary, reviewedDiff: current, at: new Date().toISOString() };
+      store.save(run);
+      store.audit(run.id, { actor: "reviewer", event: "review", decision: a.decision, findings: (a.findings || []).length });
+      if (a.decision === "approved") store.transition(run, "awaiting_delivery_approval", { actor: "reviewer", reason: a.summary, force: true });
+      else if (a.decision === "needs_human_review") store.transition(run, "blocked", { actor: "reviewer", reason: `needs human review: ${a.summary}` });
+      else {
+        run.review.cycles += 1;
+        store.save(run);
+        if (run.review.cycles > policy.review.max_fix_cycles) {
+          store.transition(run, "blocked", { actor: "factory", reason: `review not approved after ${policy.review.max_fix_cycles} fix cycles — human review needed` });
+        } else store.transition(run, "changes_requested", { actor: "reviewer", reason: a.summary, force: true });
+      }
+      return { state: run.state, cycles: run.review.cycles, limit: policy.review.max_fix_cycles };
+    },
+  },
+
+  git_commit: {
+    description: "Commit all worktree changes on the task branch (message gets AB#<work item>). Only on the run's branch.",
+    schema: { runId: { type: "string" }, message: { type: "string" }, required: ["runId", "message"] },
+    run(a) {
+      const run = store.get(a.runId);
+      need(run.workspace, "no workspace yet");
+      need(["implementing", "running_checks", "reviewing", "changes_requested", "awaiting_delivery_approval"].includes(run.state), `cannot commit in state ${run.state}`);
+      const ws = run.workspace;
+      need(G.currentBranch(ws.worktree) === ws.branch, `worktree is not on ${ws.branch}`);
+      G.mustGit(["add", "-A"], { cwd: ws.worktree });
+      if (!G.git(["status", "--porcelain"], { cwd: ws.worktree }).out) return { committed: false, reason: "nothing to commit", sha: run.commit?.sha };
+      const msg = a.message.includes(`AB#${run.workItemId}`) ? a.message : `${a.message}\n\nAB#${run.workItemId}`;
+      G.mustGit(["commit", "-m", msg], { cwd: ws.worktree });
+      const sha = G.mustGit(["rev-parse", "HEAD"], { cwd: ws.worktree });
+      run.commit = { sha, message: msg, at: new Date().toISOString() };
+      store.save(run);
+      store.audit(run.id, { actor: "factory", event: "commit", sha });
+      return { committed: true, sha };
+    },
+  },
+
+  git_push: {
+    description: "Push the task branch to Azure Repos. Allowed only after an approved review and the user's delivery approval, with everything committed and unchanged since review. Verifies the remote has the commit.",
+    schema: { runId: { type: "string" }, required: ["runId"] },
+    run(a) {
+      const run = store.get(a.runId);
+      const ws = run.workspace;
+      need(run.state === "awaiting_delivery_approval", `push needs state awaiting_delivery_approval (is ${run.state})`);
+      need(run.review.decision === "approved", "review is not approved");
+      need(run.approvals.delivery || !policy.approvals.delivery, "the user has not approved delivery");
+      need(!G.git(["status", "--porcelain"], { cwd: ws.worktree }).out, "uncommitted changes — call git_commit first");
+      need(hashDiff(run) === run.review.reviewedDiff, "code changed after review — run checks and review again");
+      const head = G.mustGit(["rev-parse", "HEAD"], { cwd: ws.worktree });
+      need(head !== G.mustGit(["rev-parse", `${ws.remote}/${ws.base}`], { cwd: ws.worktree }), "no commits to push");
+      store.transition(run, "pushing_branch", { actor: "factory", reason: "delivery approved", force: true });
+      const env = G.gitAuthEnv(settings);
+      const remoteSha = () => (G.git(["ls-remote", ws.remote, `refs/heads/${ws.branch}`], { cwd: ws.worktree, env, timeout: 60_000 }).out.split(/\s+/)[0] || "");
+      let pushed = remoteSha() === head; // idempotent: already there
+      let error = null;
+      if (!pushed) {
+        const r = G.git(["push", ws.remote, `HEAD:refs/heads/${ws.branch}`], { cwd: ws.worktree, env, timeout: 300_000 });
+        pushed = r.code === 0 && remoteSha() === head;
+        if (!pushed) error = (r.err || r.out || "remote does not show the commit").slice(-800);
+      }
+      const fresh = store.get(run.id);
+      fresh.push = { ok: pushed, sha: head, branch: ws.branch, error, at: new Date().toISOString() };
+      store.save(fresh);
+      store.audit(run.id, { actor: "factory", event: "push", ok: pushed, sha: head, error });
+      if (!pushed) {
+        store.transition(fresh, "blocked", { actor: "factory", reason: `push failed: ${error}` });
+        return { pushed: false, error, hint: "Sign-in for git failed or no permission. Run /ipayout:setup, then resume with /ipayout:runs." };
+      }
+      store.transition(fresh, fresh.kind === "ticket" ? "creating_pull_request" : "updating_work_item", { actor: "factory", reason: "push verified", force: true });
+      return { pushed: true, sha: head, sourceRefName: `refs/heads/${ws.branch}`, targetRefName: `refs/heads/${ws.base}`, state: fresh.state };
+    },
+  },
+
+  run_get: {
+    description: "Get a run: its checkpoint, a truthful final report built only from recorded tool results, and optionally the audit trail.",
+    schema: { runId: { type: "string" }, audit: { type: "boolean" }, required: ["runId"] },
+    run(a) {
+      const run = store.get(a.runId);
+      return { report: report(run), run, ...(a.audit ? { audit: store.readAudit(run.id) } : {}) };
+    },
+  },
+
+  run_list: {
+    description: "List runs (newest first). active=true shows only unfinished runs that can be resumed or cancelled.",
+    schema: { active: { type: "boolean" } },
+    run(a) {
+      return store.list({ active: !!a.active }).slice(0, 50).map((r) => ({ id: r.id, workItemId: r.workItemId, title: r.title, state: r.state, updated: r.updated, pr: r.pr?.url || null, problem: r.error }));
+    },
+  },
+
+  run_cancel: {
+    description: "Cancel a run (safe stop). Keeps the worktree and branch for inspection; nothing remote is changed.",
+    schema: { runId: { type: "string" }, reason: { type: "string" }, required: ["runId"] },
+    run(a) {
+      const run = store.get(a.runId);
+      need(!TERMINAL.includes(run.state), `run is already ${run.state}`);
+      store.transition(run, "cancelled", { actor: "user", reason: a.reason || "cancelled by user" });
+      return { state: "cancelled", worktree: run.workspace?.worktree || null };
+    },
+  },
+};
+
+// ---------- minimal MCP over stdio (JSON-RPC 2.0, newline-delimited) ----------
+const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
+
+function toolList() {
+  return Object.entries(TOOLS).map(([name, t]) => {
+    const { required = [], ...props } = t.schema;
+    return { name, description: t.description, inputSchema: { type: "object", properties: props, required } };
+  });
+}
+
+async function handle(msg) {
+  const { id, method, params } = msg;
+  if (id === undefined) return; // notification
+  try {
+    if (method === "initialize") {
+      return send({ id, result: { protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "ipayout-factory", version: "2.0.0" } } });
+    }
+    if (method === "ping") return send({ id, result: {} });
+    if (method === "tools/list") return send({ id, result: { tools: toolList() } });
+    if (method === "tools/call") {
+      const tool = TOOLS[params?.name];
+      if (!tool) return send({ id, error: { code: -32602, message: `unknown tool ${params?.name}` } });
+      try {
+        const out = await tool.run(params.arguments || {});
+        return send({ id, result: { content: [{ type: "text", text: JSON.stringify(out, null, 2) }] } });
+      } catch (e) {
+        if (params.arguments?.runId) { try { store.audit(params.arguments.runId, { actor: "factory", event: "tool_error", tool: params.name, error: e.message }); } catch { /* ignore */ } }
+        return send({ id, result: { isError: true, content: [{ type: "text", text: `Error: ${e.message}` }] } });
+      }
+    }
+    return send({ id, error: { code: -32601, message: `method not found: ${method}` } });
+  } catch (e) {
+    return send({ id, error: { code: -32603, message: e.message } });
+  }
+}
+
+export { TOOLS, store, settings };
+
+if (process.argv[1]?.endsWith("factory-mcp.mjs")) {
+  const rl = createInterface({ input: process.stdin });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    let msg;
+    try { msg = JSON.parse(line); } catch { return send({ id: null, error: { code: -32700, message: "parse error" } }); }
+    handle(msg);
+  });
+}

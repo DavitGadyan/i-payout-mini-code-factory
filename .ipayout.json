@@ -1,0 +1,10 @@
+{
+  "checks": [
+    {
+      "name": "payout-service tests",
+      "cwd": "examples/payout-service",
+      "run": "python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt && .venv/bin/python -m pytest -q",
+      "timeout": 600
+    }
+  ]
+}

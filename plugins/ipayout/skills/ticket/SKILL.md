@@ -1,111 +1,66 @@
 ---
 name: ticket
-description: Take one Azure Boards ticket to a reviewed draft pull request in Azure Repos - claim it, check it has enough information (ask the author if not), code, test, review against the i-payout policies, open a draft PR and write back to the ticket.
-argument-hint: "<work item id>"
-disable-model-invocation: true
+description: Implement one Azure Boards work item end to end - pick or read the ticket, confirm the repository, propose a plan for approval, implement in an isolated worktree, run checks, get an independent review, and after approval push and open a draft PR linked to the ticket. Use for "/ipayout:ticket 123", "implement the next ticket", "work on ticket 123".
+argument-hint: "[work item id]"
 ---
 
-# /ticket — ticket to draft PR
+# /ipayout:ticket — one ticket to a reviewed draft PR
 
-## Settings
-- ORG, PROJECT, IN_PROGRESS: read `${CLAUDE_PLUGIN_ROOT}/config.json` (`ado_org`, `ado_project`,
-  `in_progress_state`). The same values are in the "ipayout settings:" line of the session context.
-- ME (current user email): `${user_config.user_email}` — if this shows as a `${...}` placeholder, use ME from
-  the "ipayout settings:" line; if that is "(not set)", tell the user to open Plugins > ipayout > Configure,
-  enter their Azure DevOps email, restart, and stop.
+Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md` first. Call `factory` `status` (ORG, PROJECT, ME, policy).
+Show a one-line stage marker as you go: `[2/8 Plan] …`. Report only what tools confirmed.
 
-Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md` first and follow it. Azure DevOps tools come from the
-plugin MCP server `ado`. If those tools are missing or fail with an authentication error, stop and tell the
-user to run `/ipayout:ado-check`.
+## 1. Ticket
+- `$ARGUMENTS` has an id → use it. Otherwise list eligible tickets exactly like `/ipayout:board` "Eligible".
+  One clear candidate → propose it; several → show the top 5 and **ask the user to pick** (never choose
+  silently). None → say so and stop.
+- `wit_work_item` `get` (`expand: all`) + `list_comments`. Stop if Done/Closed/Removed, if assigned to
+  someone else, or tagged `claude-active` by someone else.
+- `factory` `run_start` (workItemId, title). `resumed: true` → tell the user and continue from its state
+  (see `/ipayout:runs` resume rules).
+- Show: ORG / PROJECT / #id / title / type / state / acceptance criteria (verbatim) / author.
 
-Ticket id: `$ARGUMENTS`. If it is empty or not a number, ask for it and stop.
+## 2. Requirements → `run_update to: discovering_repository`
+Check the Definition of Ready (CONVENTIONS). Not ready → write 1–5 specific questions. Ask the user:
+"Post these questions to the author on the ticket?" On yes: add the Questions comment, add tag
+`needs-info`. `run_update to: blocked, reason: "needs info"`. Stop.
 
-Keep the user informed with one short line per phase ("1/9 Reading ticket…"). Write every outcome back to
-the ticket — Azure Boards is the only shared state between developers.
+## 3. Repository → `run_update repo:{name,id,remoteUrl,defaultBranch} to: planning`
+From the `repo:` tag → `repo_repository` `get`. No tag or not found → `repo_repository` `list`, ask the user
+to pick, offer to add the tag. Read the repo's `CLAUDE.md`/`README.md` and relevant code (read-only; via
+`repo_file` or the local clone if present).
 
-## 1. Read
-`wit_work_item` action `get`, `project: PROJECT`, `id`, `expand: "all"`. Note: `System.Rev`, Title,
-Description, `Microsoft.VSTS.Common.AcceptanceCriteria` (or Repro Steps), State, Tags, AssignedTo,
-CreatedBy (author). Read comments with action `list_comments`.
-Stop if the work item is not in PROJECT, or its State is Done/Closed/Removed.
+## 4. Plan → `run_update plan:{…} to: awaiting_plan_approval`
+Plan = `summary`, `acceptanceCriteria` (from the ticket, verbatim), `changes` (files + what), `checks`
+(`[{name, run, cwd}]` — the repo's test/lint commands; they become allowlisted once approved), `risks`,
+`questions`. Show it to the user as a short list and ask: **"Approve this plan?"**
+- Yes → `factory` `run_approve gate: plan` (Claude Code shows a confirmation; the user must accept).
+- Changes requested → update the plan (`run_update to: planning`, then again).
+- No → `run_cancel`.
+After approval: ticket → active state (CONVENTIONS mapping), assignee ME, tag `claude-active`, Started
+comment. Record each result with `run_update workItemUpdate:{action, ok, detail}`.
 
-## 2. Claim (stop if someone else holds it)
-- AssignedTo is set and is not ME → stop: "Ticket <id> is assigned to <name>. Pick another or ask them."
-- Tags contain `claude-active` and AssignedTo is not ME → stop, same message.
-- Tags contain `in-review` → stop: "Draft PR already exists — use /ipayout:pr-fix <pr id>."
-- Otherwise `wit_work_item_write` action `update` with `updates`:
-  `[{op:"test", path:"/rev", value:<Rev>}, {op:"add", path:"/fields/System.AssignedTo", value:ME},
-  {op:"add", path:"/fields/System.State", value:IN_PROGRESS},
-  {op:"add", path:"/fields/System.Tags", value:<tags + claude-active, minus needs-info>}]`.
-  If the `test` op fails, someone changed the ticket at the same moment: re-read once and re-check; if it
-  is now claimed by someone else, stop.
-- Add the Claim comment (`wit_work_item_comment_write` action `add`, Markdown).
+## 5. Implement
+`factory` `workspace_prepare` (repo, remoteUrl, defaultBranch). Edit files **only under `editHere`** (the
+worktree). Follow the repo's `CLAUDE.md`. Add/adjust tests for every behaviour change.
 
-## 3. Route
-Find `repo:<name>` in Tags. Check it with `repo_repository` action `get` (`repositoryNameOrId: <name>`).
-Missing tag or unknown repo → go to **Needs info** with the question "Which repository should this change
-go in? Add the tag `repo:<name>`." Get the default branch (`defaultBranch`, e.g. `refs/heads/main`).
-Locate or clone the local folder (CONVENTIONS → Local folders). In that folder: `git fetch origin`,
-`git status --porcelain` (must be clean — if not, stop and tell the user which files are uncommitted).
+## 6. Checks
+`factory` `run_checks`. Show each command, exit code and the key output lines. Failed → fix and run again
+(state goes back to implementing). Never claim a check passed unless `allPassed: true`.
 
-## 4. Readiness check
-Read the repo's `CLAUDE.md` (and `README.md`) and look at the code the ticket refers to. Score the ticket
-against the Definition of Ready. Only ask about things you cannot find out from the code or the ticket.
-**Needs info** (not ready):
-- Post the Needs-info comment: @mention the author (CreatedBy email), 1–5 numbered questions, each
-  answerable in one line, specific to this code (name files/endpoints you found).
-- Update tags: add `needs-info`, remove `claude-active`. Leave state and assignee unchanged.
-- Tell the user what you asked and stop. Do not write code.
+## 7. Independent review (limit from policy, default 2 fix cycles)
+Launch the plugin's **reviewer** subagent with: runId, ticket id, acceptance criteria, approved plan summary.
+It returns JSON. Record it with `factory` `review_record` exactly as returned.
+- `changes_requested` → fix the findings, `run_checks`, review again.
+- `blocked` (limit reached or `needs_human_review`) → show findings, stop. No PR.
+- `approved` → continue.
 
-## 5. Overlap check
-`repo_pull_request` action `list` (repository id, status active, `includeChangedFiles: true` if
-available). If an open PR changes files you expect to touch, warn the user and add the PR ids to the PR
-body later. Continue.
-
-## 6. Plan and code
-- `git checkout -b ticket/<id>-<slug> origin/<default branch>` (branch exists remotely → check it out).
-- Write a short plan (files, tests) to the user. For a change > ~300 lines or > 10 files, show the plan
-  and ask the user to confirm before coding.
-- Implement following the repo's `CLAUDE.md`. Add or update tests for every behaviour change.
-- Run the test command from `CLAUDE.md` (or the obvious one: `pytest`, `npm test`, `dotnet test`). Fix
-  until green. If tests cannot run locally, say why and continue — the PR body must say "tests not run".
-
-## 7. Review (max 3 rounds)
-Launch the **reviewer** subagent of this plugin with: ticket id, title, acceptance criteria, repo path,
-base `origin/<default branch>`, and the test result. It returns `PASS` or `FIX` with a list.
-On `FIX`: fix, re-run tests, review again. After 3 rounds with `FIX`, continue but list the open items
-in the PR body under "Reviewer — open items".
-
-## 8. Draft PR
-- Commit (`#<id> <summary>` + body with `AB#<id>`), then `git push -u origin ticket/<id>-<slug>`.
-  If push fails with an auth error, stop and point the user to INSTALL.md "Git sign-in".
-- `repo_pull_request_write` action `create`: `repositoryId`, `project: PROJECT`,
-  `sourceRefName: refs/heads/ticket/<id>-<slug>`, `targetRefName: <default branch>`, `isDraft: true`,
-  `title: "#<id> <ticket title>"`, `workItems: "<id>"`, `description`:
-  ```
-  ## Ticket
-  AB#<id> — <title>
-  ## What changed
-  - …
-  ## Tests
-  <command> → <result>
-  ## Reviewer
-  <PASS/FIX> (<rounds> rounds) — <one line>
-  ## Risk
-  <low/medium/high> — <why>. <"payout-critical: needs 2 human approvals" if money/ledger/fee/settlement code changed>
-  ## Overlapping PRs
-  <none / list>
-  ---
-  🤖 Draft opened by Claude Code for <ME>. A human reviews and merges.
-  ```
-
-## 9. Write back
-- Comment: the Draft-PR template with the PR link
-  `https://dev.azure.com/ORG/<url-encoded PROJECT>/_git/<repo>/pullrequest/<pr id>`.
-- Tags: add `in-review`, remove `claude-active`. Leave state unchanged.
-- Tell the user: PR link, ticket link, test result, Reviewer verdict, and "Next: review the PR in Azure
-  Repos; after comments run `/ipayout:pr-fix <pr id>`".
-
-## If anything fails midway
-Leave the ticket in a clear state: comment what happened, remove `claude-active` if you stop before a PR,
-and tell the user the exact next step.
+## 8. Delivery
+- `git_commit` (`#<id> <summary>`). Show the final summary: files changed, checks, review decision.
+  Ask: **"Push branch <branch> and open a draft PR?"** Yes → `run_approve gate: delivery`.
+- `git_push`. `pushed: false` → show the error and stop (run is blocked; `/ipayout:runs` to resume).
+- `repo_pull_request` `list` with that sourceRefName → if a PR exists use it; else `repo_pull_request_write`
+  `create` (`isDraft: true`, `workItems: "<id>"`, title `#<id> <title>`, description: ticket link, changes,
+  checks with exit codes, review decision + findings, risks, run id). `run_update pr:{id,url} to: updating_work_item`.
+- Ticket: review state (CONVENTIONS mapping), tags `-claude-active +in-review`, PR comment. Record each
+  result with `run_update workItemUpdate`, then `run_update to: completed`.
+- Finish with `run_get` and show its `report` (truthful: failures are listed as failures).
