@@ -21,9 +21,18 @@ Show a one-line stage marker as you go: `[2/8 Plan] …`. Report only what tools
 - Show: ORG / PROJECT / #id / title / type / state / acceptance criteria (verbatim) / author.
 
 ## 2. Requirements → `run_update to: discovering_repository`
-Check the Definition of Ready (CONVENTIONS). Not ready → write 1–5 specific questions. Ask the user:
-"Post these questions to the author on the ticket?" On yes: add the Questions comment, add tag
-`needs-info`. `run_update to: blocked, reason: "needs info"`. Stop.
+Check the Definition of Ready (CONVENTIONS). If anything is unclear, **ask the user right away with the
+AskUserQuestion tool** (the question dialog in Claude) — do not just write questions as text:
+- Up to 4 questions per dialog, each with 2–4 concrete options you derived from the code and the ticket
+  (first option = your recommendation, marked "(Recommended)"). The user can always type another answer.
+- Add one more question when useful: "Who should answer?" → "I'll answer now" / "Ask the ticket author".
+- More than 4 open points → ask the most important 4 first, then a second dialog.
+Then:
+- **User answered** → each answer becomes an acceptance criterion (never invent others). Keep them as
+  `clarifications [{question, answer, by: ME}]` for the plan. Post the Clarified comment on the ticket
+  (CONVENTIONS) so the author sees what was decided, and continue.
+- **User chose "Ask the ticket author"** (or there is no interactive user) → add the Questions comment,
+  tag `needs-info`, `run_update to: blocked, reason: "needs info"`, stop.
 
 ## 3. Repository → `run_update repo:{name,id,remoteUrl,defaultBranch} to: planning`
 From the `repo:` tag → `repo_repository` `get`. Then `factory` `access_check`: the repo must show
@@ -33,9 +42,11 @@ to pick, offer to add the tag. Read the repo's `CLAUDE.md`/`README.md` and relev
 `repo_file` or the local clone if present).
 
 ## 4. Plan → `run_update plan:{…} to: awaiting_plan_approval`
-Plan = `summary`, `acceptanceCriteria` (from the ticket, verbatim), `changes` (files + what), `checks`
+Plan = `summary`, `acceptanceCriteria` (ticket criteria verbatim + the user's clarifications),
+`clarifications` (from step 2), `changes` (files + what), `checks`
 (`[{name, run, cwd}]` — the repo's test/lint commands; they become allowlisted once approved), `risks`,
-`questions`. Show it to the user as a short list and ask: **"Approve this plan?"**
+`questions`. Show it as a short list, then ask with **AskUserQuestion**: "Approve this plan?" → "Approve" /
+"Change something" / "Cancel".
 - Yes → `factory` `run_approve gate: plan` (Claude Code shows a confirmation; the user must accept).
 - Changes requested → update the plan (`run_update to: planning`, then again).
 - No → `run_cancel`.
@@ -59,7 +70,8 @@ It returns JSON. Record it with `factory` `review_record` exactly as returned.
 
 ## 8. Delivery
 - `git_commit` (`#<id> <summary>`). Show the final summary: files changed, checks, review decision.
-  Ask: **"Push branch <branch> and open a draft PR?"** Yes → `run_approve gate: delivery`.
+  Ask with **AskUserQuestion**: "Push branch <branch> and open a draft PR?" → "Push and open draft PR" /
+  "Not yet". Yes → `run_approve gate: delivery`.
 - `git_push`. `pushed: false` → show the error and stop (run is blocked; `/ipayout:runs` to resume).
 - `repo_pull_request` `list` with that sourceRefName → if a PR exists use it; else `repo_pull_request_write`
   `create` (`isDraft: true`, `workItems: "<id>"`, title `#<id> <title>`, description: ticket link, changes,

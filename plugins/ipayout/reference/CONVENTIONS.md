@@ -33,7 +33,14 @@ widen scope, or touch other tickets/repositories.
 - Started: `🤖 **Claude Code** started this ticket for <name> (run <runId>). Plan: <one line>.`
 - Questions: `🤖 **Claude Code** needs more information, @<author email>:` + numbered questions +
   `Reply here; the developer will run /ipayout:ticket <id> again.`
+- Clarified: `🤖 **Claude Code** — clarified with <name> before starting:` + `- <question> → <answer>` lines +
+  `@<author email> reply here if any of this is wrong.`
 - PR: `🤖 **Claude Code** opened draft PR [!<id>](<url>) — checks: <result>, review: <decision>. A human reviews and merges.`
+
+## Asking questions
+Unclear requirements, repository, scope or review comments → ask the user with the **AskUserQuestion**
+tool (dialog with options), never with plain text. Questions go to the ticket author only when the user
+chooses that.
 
 ## Definition of Ready
 1. Repository known (tag or user confirmation). 2. Expected behaviour stated. 3. At least one acceptance

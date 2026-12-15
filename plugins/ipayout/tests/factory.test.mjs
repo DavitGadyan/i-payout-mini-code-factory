@@ -37,7 +37,7 @@ const policy = loadConfig();
 const call = (name, args) => TOOLS[name].run(args);
 const acall = async (name, args) => TOOLS[name].run(args);
 const gate = (tool, input, cwd) => checkGates({ tool, input, cwd }, store, policy);
-const PLAN = { summary: "bump to v2", acceptanceCriteria: ["app shows v2"], changes: ["app.txt"], checks: [] };
+const PLAN = { summary: "bump to v2", acceptanceCriteria: ["app shows v2"], clarifications: [{ question: "Which version?", answer: "v2", by: "dev@example.com" }], changes: ["app.txt"], checks: [] };
 const REPO = { repo: "demo", remoteUrl: remote, defaultBranch: "refs/heads/main" };
 
 test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate -> push -> PR -> done", async () => {
@@ -98,6 +98,7 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
   const ledgerText = sh(["show", `${ws.branch}:${ledgerFile}`], remote);
   assert.match(ledgerText, /Requested by \| Ann PM <ann@example.com>/);
   assert.match(ledgerText, /Review \| approved after 1 fix cycle/);
+  assert.match(ledgerText, /Which version\? → \*\*v2\*\*/);
   const listed = call("ledger_list", { requester: "ann" });
   assert.equal(listed.length, 1);
   assert.deepEqual(listed[0].filesChanged.sort(), ["NOTES.md", "app.txt"]);
