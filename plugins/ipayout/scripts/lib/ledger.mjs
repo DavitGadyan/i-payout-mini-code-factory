@@ -9,7 +9,7 @@ export const slugPerson = (p) =>
   String(p?.email || p?.name || "unknown").toLowerCase().replace(/@.*$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "unknown";
 
 export function ledgerPath(run, dir) {
-  const day = (run.request?.requestedAt || run.created).slice(0, 10);
+  const day = (run.ledgerDate || new Date().toISOString()).slice(0, 10); // delivery date
   const suffix = run.kind === "pr_fix" ? `-fix-${run.id.split("-").pop()}` : "";
   return join(dir, slugPerson(run.request?.requestedBy), `${day}-wi${run.workItemId}${suffix}.md`);
 }

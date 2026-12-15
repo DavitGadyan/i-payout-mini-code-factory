@@ -32,6 +32,14 @@ Open `https://dev.azure.com/<org>/_settings/organizationAad` (Organization setti
    `plugins/ipayout/templates/CLAUDE.md.template`).
 4. Ticket authors tag tickets `repo:<repository name>`.
 
+### Step 1b — Board review state and reviewers
+- Run **`/ipayout:admin`** once (as an organization admin): it adds an **In Review** state between the
+  in-progress state and Done (creating an inherited process if the project uses Basic/Agile/Scrum). If it says
+  one click remains (switch the project to the new process), do that click.
+- `config.json` → `review_notify`: emails added as reviewers to every PR and @mentioned on the PR and the ticket.
+- Publish the plugin from its **own repository** (e.g. `ipayout-plugin`). Product repositories hold only
+  product code; Claude clones them into the workspace folder.
+
 ### Step 2 (optional, Team/Enterprise plan) — install for everyone automatically
 claude.ai → Admin settings → Claude Code → Managed settings:
 ```json
@@ -48,13 +56,15 @@ claude.ai → Admin settings → Claude Code → Managed settings:
 ## Developer — 5 minutes
 
 1. **Install** Git (git-scm.com, defaults) and **Node.js LTS** (nodejs.org). Restart Claude Desktop.
-   No git sign-in setup: pushes use the same Azure DevOps browser sign-in.
+   Nothing else: no git credential setup, no tokens.
 2. **Open a workspace folder** in the Code tab (e.g. `Documents/ipayout-work`). Claude clones repositories
    into it and works in isolated sub-folders, so your own changes are never touched.
 3. **Add the plugin** (skip if your admin did Step 2): **+** → Plugins → Add marketplace → paste the
    repository URL → install **ipayout**. Enter **your work email** when asked. Restart the session.
-4. Type **`/ipayout:setup`**. Sign in with your work account in the browser window. It shows exactly what
-   you can access (projects, ticket write, per-repo branch/PR rights). All rows PASS → ready.
+4. Type **`/ipayout:setup`**. **Sign in once**: Claude shows a short code (already in your clipboard) and opens
+   Microsoft's page — paste the code, choose your work account. No localhost page; the sign-in is kept in your
+   OS keychain, so you will not be asked again on this computer. Setup then shows exactly what you can access
+   (projects, ticket write, per-repo branch/PR rights). All rows PASS → ready.
 
 ### Daily use
 | Type | What happens |
@@ -73,7 +83,8 @@ Claude never merges. You review and merge the PR in Azure Repos.
 | "You can't sign in here with a personal account" | The organization is not on Entra ID yet — admin Step 0. |
 | Not authorized / project missing | Admin adds you to the organization and project. |
 | Push fails: not authorized | You need Contribute + Create branch on the repo — `/ipayout:setup` shows what is missing. |
-| "Blocked by i-payout guard" / "cannot go from … to …" | A safety gate stopped an unapproved or risky action. Intended. |
+| "Blocked by i-payout guard" / "cannot go from … to …" / "critic BLOCKED" | A safety gate stopped an unapproved or risky action. Intended. |
+| Signed in with the wrong account | Ask Claude to `sign_out`, then run `/ipayout:setup` again. |
 | ipayout commands missing | **+** → Plugins → Manage → enable ipayout; check Node.js is installed. |
 
 ### Fallback sign-ins (no Entra)

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkBash, checkContent, checkAdo } from "../scripts/guard.mjs";
+import { checkBash, checkContent } from "../scripts/guard.mjs";
 
 const GUARD = fileURLToPath(new URL("../scripts/guard.mjs", import.meta.url));
 const run = (payload) => spawnSync("node", [GUARD], { input: JSON.stringify(payload), encoding: "utf8" });
@@ -33,17 +33,6 @@ test("detects secrets in file content", () => {
   assert.ok(checkContent("-----BEGIN RSA PRIVATE KEY-----"));
   assert.ok(checkContent("Server=x;User Id=a;Password=hunter2!;"));
   assert.equal(checkContent("amount = Decimal('10.00')"), null);
-});
-
-test("ADO: draft-only PRs, no merge/vote/bypass, no file API", () => {
-  const t = "mcp__plugin_ipayout_ado__repo_pull_request_write";
-  assert.ok(checkAdo(t, { action: "create", isDraft: false }));
-  assert.equal(checkAdo(t, { action: "create", isDraft: true }), null);
-  assert.ok(checkAdo(t, { action: "update", status: "completed" }));
-  assert.ok(checkAdo(t, { action: "update", autoComplete: true }));
-  assert.ok(checkAdo(t, { action: "vote", vote: 10 }));
-  assert.ok(checkAdo("mcp__plugin_ipayout_ado__repo_file_write", { action: "create" }));
-  assert.equal(checkAdo("mcp__plugin_ipayout_ado__wit_work_item", { action: "get" }), null);
 });
 
 test("hook process: exit 2 blocks, exit 0 allows", () => {

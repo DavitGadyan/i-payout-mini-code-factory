@@ -44,6 +44,7 @@ export const slugify = (s) =>
  */
 export function prepareWorkspace({ settings, run, repo, remoteUrl, defaultBranch, branch: wanted, authEnv = {} }) {
   const root = resolve(settings.workspaceRoot);
+  mkdirSync(root, { recursive: true });
   let mainPath = null;
   let remote = matchingRemote(root, remoteUrl, repo);
   if (remote) mainPath = root;

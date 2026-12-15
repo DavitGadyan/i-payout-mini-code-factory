@@ -1,16 +1,25 @@
-// Browser sign-in to Azure DevOps (Microsoft Entra, OAuth 2.0 authorization code + PKCE, loopback redirect).
-// Same public client and scope as Microsoft's Azure DevOps MCP server, so one Microsoft session covers both;
-// the second sign-in is normally instant. Tokens live in memory only (nothing written to disk).
+// One Azure DevOps sign-in for everything (Microsoft Entra device code flow — no localhost, no browser tabs
+// per process). The refresh token is kept in the OS credential store, so the user signs in once per machine;
+// access tokens live in memory and are refreshed silently.
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { createServer } from "node:http";
+import { deleteSecret, getSecret, keystoreName, setSecret } from "./keystore.mjs";
 
-const CLIENT_ID = "0d50963b-7bb9-4fe7-94c7-a99af00b5136"; // Azure DevOps MCP public client
+export const CLIENT_ID = "0d50963b-7bb9-4fe7-94c7-a99af00b5136"; // Azure DevOps MCP public client
 const SCOPE = "499b84ac-1321-427f-aa17-267ca6975798/.default offline_access openid profile";
 const ZERO = "00000000-0000-0000-0000-000000000000";
-const b64url = (buf) => buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-let cache = null; // { access, refresh, expires, tenant }
+let cache = null; // { access, expires, tenant }
+let pending = null; // { userCode, uri, expiresAt, promise, error }
+
+export class SignInRequired extends Error {
+  constructor(info) {
+    super(`Sign-in needed: open ${info.uri} and enter the code ${info.userCode} (copied to your clipboard). Then try again.`);
+    this.info = info;
+  }
+}
+
+const login = (tenant) => `https://login.microsoftonline.com/${tenant}/oauth2/v2.0`;
+const keyFor = (org) => `refresh:${org.toLowerCase()}`;
 
 export async function orgTenant(org) {
   const res = await fetch(`https://vssps.dev.azure.com/${encodeURIComponent(org)}`, { method: "HEAD" });
@@ -18,73 +27,86 @@ export async function orgTenant(org) {
   return t && t !== ZERO ? t : "organizations";
 }
 
-function openBrowser(url) {
-  const cmd = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
-  spawn(cmd[0], cmd[1], { stdio: "ignore", detached: true }).unref();
+async function post(url, form) {
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: CLIENT_ID, ...form }) });
+  return { ok: res.ok, body: await res.json() };
 }
 
-async function tokenRequest(tenant, form) {
-  const res = await fetch(`https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`, {
-    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: CLIENT_ID, scope: SCOPE, ...form }),
-  });
-  const body = await res.json();
-  if (!res.ok) throw new Error(`sign-in failed: ${body.error_description?.split("\r\n")[0] || body.error || res.status}`);
-  return body;
-}
-
-function remember(tenant, t) {
-  cache = { tenant, access: t.access_token, refresh: t.refresh_token || cache?.refresh, expires: Date.now() + (t.expires_in - 120) * 1000 };
+function remember(org, tenant, t) {
+  cache = { tenant, access: t.access_token, expires: Date.now() + (t.expires_in - 120) * 1000 };
+  if (t.refresh_token) setSecret(keyFor(org), JSON.stringify({ tenant, refresh: t.refresh_token }));
   return cache.access;
 }
 
-async function interactive({ tenant, loginHint, timeoutMs }) {
-  const verifier = b64url(randomBytes(32));
-  const challenge = b64url(createHash("sha256").update(verifier).digest());
-  const state = b64url(randomBytes(16));
-  return await new Promise((resolve, reject) => {
-    const server = createServer(async (req, res) => {
-      const u = new URL(req.url, "http://localhost");
-      if (u.pathname !== "/") { res.writeHead(404).end(); return; }
-      const done = (ok, msg) => {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(`<html><body style="font-family:sans-serif;padding:3em"><h2>${ok ? "✅ Signed in to Azure DevOps" : "❌ Sign-in failed"}</h2><p>${msg}</p><p>You can close this tab and return to Claude.</p></body></html>`);
-        server.close();
-      };
-      if (u.searchParams.get("state") !== state) { done(false, "state mismatch"); return reject(new Error("sign-in state mismatch")); }
-      const err = u.searchParams.get("error_description") || u.searchParams.get("error");
-      if (err) { done(false, err); return reject(new Error(`sign-in failed: ${err}`)); }
-      try {
-        const t = await tokenRequest(tenant, { grant_type: "authorization_code", code: u.searchParams.get("code"), redirect_uri: redirect, code_verifier: verifier });
-        done(true, "Claude can now read your board and push your approved branches.");
-        resolve(remember(tenant, t));
-      } catch (e) { done(false, e.message); reject(e); }
-    });
-    let redirect;
-    server.listen(0, "127.0.0.1", () => {
-      redirect = `http://localhost:${server.address().port}`;
-      const q = new URLSearchParams({
-        client_id: CLIENT_ID, response_type: "code", redirect_uri: redirect, scope: SCOPE, state,
-        code_challenge: challenge, code_challenge_method: "S256", ...(loginHint ? { login_hint: loginHint } : {}),
-      });
-      const url = `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize?${q}`;
-      process.stderr.write(`ipayout: sign in to Azure DevOps in your browser. If no tab opened, open:\n${url}\n`);
-      openBrowser(url);
-    });
-    setTimeout(() => { server.close(); reject(new Error("sign-in timed out — the browser window was not completed")); }, timeoutMs).unref();
-  });
+function helpUser(code, uri) {
+  const copy = process.platform === "darwin" ? ["pbcopy", []] : process.platform === "win32" ? ["clip", []] : ["xclip", ["-selection", "clipboard"]];
+  try { const p = spawn(copy[0], copy[1], { stdio: ["pipe", "ignore", "ignore"] }); p.on("error", () => {}); p.stdin.end(code); } catch { /* clipboard optional */ }
+  const open = process.platform === "darwin" ? ["open", [uri]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", uri]] : ["xdg-open", [uri]];
+  try { const p = spawn(open[0], open[1], { stdio: "ignore", detached: true }); p.on("error", () => {}); p.unref(); } catch { /* browser optional */ }
 }
 
-/** Access token for Azure DevOps: cached → refreshed → browser sign-in. */
-export async function getToken(settings, { timeoutMs = 180_000 } = {}) {
+/** Start the device code sign-in (idempotent while one is pending). Returns what the user must do. */
+export async function startSignIn(settings) {
+  if (pending && !pending.error && Date.now() < pending.expiresAt) return { userCode: pending.userCode, uri: pending.uri, pending: true };
+  const tenant = await orgTenant(settings.org);
+  const dc = await post(`${login(tenant)}/devicecode`, { scope: SCOPE });
+  if (!dc.ok) throw new Error(`sign-in could not start: ${dc.body.error_description?.split("\r\n")[0] || dc.body.error}`);
+  const { device_code, user_code, verification_uri, interval = 5, expires_in = 900 } = dc.body;
+  pending = { userCode: user_code, uri: verification_uri, expiresAt: Date.now() + expires_in * 1000 };
+  pending.promise = (async () => {
+    while (Date.now() < pending.expiresAt) {
+      await new Promise((r) => setTimeout(r, interval * 1000));
+      const t = await post(`${login(tenant)}/token`, { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code });
+      if (t.ok) { const tok = remember(settings.org, tenant, t.body); pending = null; return tok; }
+      if (!["authorization_pending", "slow_down"].includes(t.body.error)) {
+        const msg = t.body.error_description?.split("\r\n")[0] || t.body.error;
+        pending.error = msg;
+        throw new Error(`sign-in failed: ${msg}`);
+      }
+    }
+    pending.error = "the code expired";
+    throw new Error("sign-in code expired — start again");
+  })();
+  pending.promise.catch(() => {}); // surfaced via waitForSignIn / getToken
+  helpUser(user_code, verification_uri);
+  return { userCode: user_code, uri: verification_uri, pending: true };
+}
+
+/** Wait up to `ms` for a pending sign-in to finish. */
+export async function waitForSignIn(ms = 60_000) {
+  if (!pending) return !!cache;
+  const timeout = new Promise((r) => setTimeout(() => r(null), ms).unref());
+  try { return !!(await Promise.race([pending.promise, timeout])); } catch (e) { throw e; }
+}
+
+/** Access token: memory → stored refresh token → pending sign-in → SignInRequired (starts the device code). */
+export async function getToken(settings, { waitMs = 20_000 } = {}) {
   if (cache && Date.now() < cache.expires) return cache.access;
-  const tenant = cache?.tenant || (await orgTenant(settings.org));
-  if (cache?.refresh) {
-    try { return remember(tenant, await tokenRequest(tenant, { grant_type: "refresh_token", refresh_token: cache.refresh })); } catch { /* fall through */ }
+  const stored = getSecret(keyFor(settings.org));
+  if (stored) {
+    const { tenant, refresh } = JSON.parse(stored);
+    const t = await post(`${login(tenant)}/token`, { grant_type: "refresh_token", refresh_token: refresh, scope: SCOPE });
+    if (t.ok) return remember(settings.org, tenant, t.body);
+    deleteSecret(keyFor(settings.org)); // expired or revoked → sign in again
   }
-  return await interactive({ tenant, loginHint: settings.email, timeoutMs });
+  if (pending && !pending.error) {
+    if (await waitForSignIn(waitMs)) return cache.access;
+  }
+  const info = await startSignIn(settings);
+  throw new SignInRequired(info);
 }
 
-export function signedIn() {
-  return !!cache && Date.now() < cache.expires;
+export function signInStatus(settings) {
+  return {
+    signedIn: !!(cache && Date.now() < cache.expires) || !!getSecret(keyFor(settings.org)),
+    pending: pending && !pending.error ? { userCode: pending.userCode, uri: pending.uri } : null,
+    lastError: pending?.error || null,
+    storedIn: keystoreName(),
+  };
+}
+
+export function signOut(settings) {
+  cache = null;
+  pending = null;
+  deleteSecret(keyFor(settings.org));
 }

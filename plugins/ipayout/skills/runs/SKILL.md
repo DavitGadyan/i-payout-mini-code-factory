@@ -6,7 +6,7 @@ argument-hint: "[run id] [resume|cancel|audit]"
 
 # /ipayout:runs — inspect, resume or cancel
 
-Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. Arguments: `$ARGUMENTS`.
+Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. All tools are `factory` tools. Arguments: `$ARGUMENTS`.
 
 - No run id → `factory` `run_list` (`active: true`, then the last 10 of all). Table: run · ticket · state ·
   updated · PR · problem.
@@ -18,7 +18,6 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. Arguments: `$ARGUMENTS`.
   the state. Before any remote action, check it was not already done (avoid duplicates):
   - `blocked` after a push failure → fix the cause, `run_update` `to: awaiting_delivery_approval`, `git_push`
     (it skips the push if the remote already has the commit).
-  - `creating_pull_request` → first `repo_pull_request` `list` with `sourceRefName` = run branch; if a PR
-    exists, record it with `run_update pr` instead of creating another.
+  - `creating_pull_request` → call `pr_create` again — it reuses the existing PR for the branch.
   - `updating_work_item` → re-read the work item; only apply the updates that are missing.
   - review `blocked` (limit reached / needs human) → do not push. Show the findings and ask the user.

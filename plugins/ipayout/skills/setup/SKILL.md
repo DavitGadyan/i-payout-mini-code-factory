@@ -1,35 +1,26 @@
 ---
 name: setup
-description: Check that the ipayout plugin is ready - prerequisites, Azure DevOps sign-in, organization, project, board states and repositories - and explain how to fix anything missing. Use on first use, after changing accounts, or when an Azure DevOps step fails.
+description: Check that the ipayout plugin is ready - sign-in (one Microsoft device code), organization, project, the user's ticket and repository permissions, board states and workspace folder - and explain how to fix anything missing. Use on first use, after changing accounts, or when an Azure DevOps step fails.
 ---
 
 # /ipayout:setup — is everything ready?
 
-Read-only. Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. Run every check, then show one table
-`| Check | Result | How to fix |` with PASS / WARN / FAIL, and end with **Ready** or **Not ready**.
+Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. All tools are `factory` tools. Run every check, then one
+table `| Check | Result | How to fix |` (PASS / WARN / FAIL) and **Ready** or **Not ready**.
 
-1. **Plugin** — `factory` `status`. FAIL if the tool is missing ("Install Node.js 20+ from nodejs.org,
-   restart Claude"). Show ORG, PROJECT, ME, sign-in method. ME empty → FAIL "Plugins → ipayout → Configure →
-   enter your Azure DevOps email".
-2. **Git** — from `status.prerequisites`: git missing → FAIL (git-scm.com). No separate git sign-in is needed:
-   pushes use the same Azure DevOps sign-in.
-3. **Sign-in** — `ado` `core_list_projects`. A browser window may open: tell the user to sign in with ME.
-   Errors:
-   - "You can't sign in here with a personal account" → FAIL: "This organization is owned by a personal
-     Microsoft account. Ask the admin to connect it to Microsoft Entra ID (INSTALL.md → Admin step 0), or set
-     Sign-in method = pat."
-   - 401/403/"not authorized" → FAIL: "Your account has no access to ORG. Ask the admin to add ME."
-4. **Project** — PASS if PROJECT is listed (exact). Else FAIL and list the visible projects.
-5. **Access** — `factory` `access_check` (direct, read-only permission check for the signed-in user):
-   - Identity: show name + account. `emailMatches: false` → FAIL "signed in as <account>, plugin email is ME —
-     sign in with ME or fix the email in Configure". A browser window may open once more for the same account (usually instant).
-   - Work items: read/write in PROJECT (write missing → FAIL "ask the admin for Contributor").
-   - Repositories: table `repo | read | contribute | create branch | pull request | allowed by policy | can deliver`.
-     No repo with `canDeliver` → FAIL.
-6. **Board** — `core_list_project_teams`, then `wit_work_item` `get_type` for the first type in
-   `policy.eligible.work_item_types` that exists. Show its states with categories and the mapped
-   active/review states (CONVENTIONS).
-7. **Change ledger** — `factory` `ledger_list`: number of recorded requests, by requester.
-8. **Runs** — `status.activeRuns`: if any, WARN "unfinished runs — /ipayout:runs".
+1. **Plugin** — `status`. Missing tool → FAIL "Install Node.js LTS from nodejs.org, restart Claude". ME empty →
+   FAIL "Plugins → ipayout → Configure → your Azure DevOps email". Git missing → FAIL (git-scm.com).
+2. **Sign-in** — `sign_in`. `signedIn: true` → PASS (stored in the OS keychain). Otherwise show:
+   "Paste code **<userCode>** (already copied) on the Microsoft page that opened (<uri>), choose ME." Then
+   `sign_in wait: true` until signed in. Errors: "personal account" → FAIL "the organization must use Microsoft
+   Entra ID (INSTALL.md admin step 0)".
+3. **Access** — `access_check`: identity (FAIL if `emailMatches: false`: "signed in as X — `sign_out`, then sign
+   in as ME"), project visible, work items read/write, table per repo
+   `read | contribute | create branch | pull request | allowed | can deliver | empty`.
+4. **Board** — `board_query` (top 50) → count open tickets, how many have `repo:` tags. `work_item_get` on one
+   ticket → its states with categories: WARN when no **Resolved**-category state ("run /ipayout:admin to add In
+   Review").
+5. **Workspace** — `status.workspaceRoot`: target repos are cloned there, never into the plugin repo.
+6. **Runs and history** — `run_list active: true`, `ledger_list` counts.
 
-When Ready: "Next: `/ipayout:board` or just say *implement the next ticket*."
+Ready → "Next: `/ipayout:board`, or say *implement the next ticket*."

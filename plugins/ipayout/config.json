@@ -1,5 +1,5 @@
 {
-  "_comment": "Team policy. The admin edits this once before publishing. allowed_repos: [] = every repo the user can push to; otherwise only these names. ledger: change-request record committed with each PR, grouped by requester.",
+  "_comment": "Team policy. The admin edits this once before publishing. workspace_root: where target repos are cloned (used when Claude is opened in the plugin repo). review_notify: reviewers added to every PR and @mentioned. allowed_repos: [] = any repo the user can push to. ledger: change record committed with each PR, by requester.",
   "ado_org": "davidgadyan92",
   "ado_project": "shield.ai",
   "eligible": {
@@ -38,5 +38,12 @@
   "ledger": {
     "enabled": true,
     "dir": "changes"
+  },
+  "workspace_root": "~/ipayout-work/{org}",
+  "review_notify": [
+    "davidgadyan92@gmail.com"
+  ],
+  "critic": {
+    "enabled": true
   }
 }

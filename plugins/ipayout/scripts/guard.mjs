@@ -59,23 +59,9 @@ export function checkContent(text) {
 }
 
 export function checkAdo(tool, input) {
+  // Azure DevOps actions are factory tools now; merge/approve/complete do not exist. Keep a narrow safety net.
   const name = tool.split("__").pop();
-  if (name === "repo_pull_request_write") {
-    const a = input.action;
-    if (a === "vote" || a === "update_reviewers" && input.reviewerAction === "vote") return "approving/voting on PRs is human-only";
-    if (a === "create" && input.isDraft !== true) return "PRs must be created as drafts (isDraft: true)";
-    if (a === "update") {
-      if (input.status && input.status !== "active") return "completing or abandoning PRs is human-only";
-      if (input.autoComplete) return "auto-complete is not allowed";
-      if (input.isDraft === false) return "publishing a draft PR is human-only";
-    }
-    if (input.bypassPolicy) return "bypassing branch policies is not allowed";
-  }
-  if (name === "repo_file_write") return "write code through local git on a ticket branch, not the Repos file API";
-  if (name === "repo_create_branch" && PROTECTED.includes(String(input.branchName || "").replace(/^refs\/heads\//, "")))
-    return "creating protected branches is not allowed";
-  if (name === "wit_work_item_write" && input.action === "create" && input.items?.length > 5)
-    return "bulk ticket creation is not allowed";
+  if (name === "work_item_tags") return null;
   return null;
 }
 
@@ -115,13 +101,8 @@ export function checkGates({ tool, input, cwd }, store, policy) {
     return null;
   }
   const name = tool.split("__").pop();
-  if (tool.includes("_ado__") && name === "repo_pull_request_write" && input.action === "create") {
-    const src = String(input.sourceRefName || "").replace(/^refs\/heads\//, "");
-    const run = store.list({ active: true }).find((r) => r.workspace?.branch === src);
-    if (!run || run.state !== "creating_pull_request") {
-      return "a PR is created only for a run whose branch was pushed after review approval and delivery approval (state creating_pull_request)";
-    }
-    return null;
+  if (tool.includes("_factory__") && name === "process_add_review_state") {
+    return { ask: "ADMIN CHANGE: add an 'In Review' state to the project's process (creates an inherited process if needed). Allow?" };
   }
   if (tool.includes("_factory__") && name === "run_approve") {
     const gate = input.gate === "delivery" ? "delivery" : "plan";
@@ -132,6 +113,8 @@ export function checkGates({ tool, input, cwd }, store, policy) {
       detail = gate === "plan"
         ? `Work item #${run.workItemId}: ${run.plan?.summary || ""}\nChecks: ${(run.plan?.checks || []).map((c) => c.run).join(" | ")}`
         : `Work item #${run.workItemId}: push ${run.workspace?.branch} and open a draft PR. Review: ${run.review?.decision}.`;
+      const crit = run.critique?.[gate];
+      if (crit) detail += `\nCritic: ${crit.verdict.toUpperCase()} — ${crit.summary}`;
     } catch { /* show generic text */ }
     return { ask: `APPROVAL NEEDED (${gate}). ${detail}\n${input.summary || ""}` };
   }

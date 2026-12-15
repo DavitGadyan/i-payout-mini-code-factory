@@ -11,7 +11,7 @@ const tmp = mkdtempSync(join(tmpdir(), "ipayout-test-"));
 const sh = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 Object.assign(process.env, {
   GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
-  IPAYOUT_DATA_DIR: join(tmp, "data"), IPAYOUT_WORKSPACE: join(tmp, "ws"), IPAYOUT_USER_EMAIL: "dev@example.com", IPAYOUT_AUTH: "browser",
+  IPAYOUT_DATA_DIR: join(tmp, "data"), IPAYOUT_WORKSPACE: join(tmp, "ws"), IPAYOUT_KEYSTORE: "memory", IPAYOUT_USER_EMAIL: "dev@example.com", IPAYOUT_AUTH: "browser",
 });
 
 // "Azure Repos": bare repo with main containing .ipayout.json and one source file
@@ -54,6 +54,10 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
   // AT-05: no workspace before plan approval; approval dialog is forced
   await assert.rejects(acall("workspace_prepare", { runId: id, ...REPO }), /after plan approval/);
   assert.ok(gate("mcp__plugin_ipayout_factory__run_approve", { runId: id, gate: "plan", summary: "ok" }).ask);
+  assert.throws(() => call("run_approve", { runId: id, gate: "plan", summary: "x" }), /critic has not reviewed/);
+  call("critique_record", { runId: id, stage: "plan", verdict: "block", summary: "wrong folder", points: [{ severity: "block", point: "x" }] });
+  assert.throws(() => call("run_approve", { runId: id, gate: "plan", summary: "x" }), /BLOCKED/);
+  call("critique_record", { runId: id, stage: "plan", verdict: "pass", summary: "fine" });
   call("run_approve", { runId: id, gate: "plan", summary: "user said yes" });
 
   const ws = await acall("workspace_prepare", { runId: id, ...REPO });
@@ -86,7 +90,8 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
   // AT-11: no push without delivery approval
   call("git_commit", { runId: id, message: "#42 Bump app to v2" });
   await assert.rejects(acall("git_push", { runId: id }), /not approved delivery/);
-  assert.ok(gate("mcp__plugin_ipayout_ado__repo_pull_request_write", { action: "create", isDraft: true, sourceRefName: `refs/heads/${ws.branch}` }), "no PR before push");
+  assert.throws(() => call("run_approve", { runId: id, gate: "delivery", summary: "ship it" }), /critic has not reviewed/);
+  call("critique_record", { runId: id, stage: "delivery", verdict: "concerns", summary: "minor", points: [{ severity: "minor", point: "y" }] });
   call("run_approve", { runId: id, gate: "delivery", summary: "ship it" });
   const p = await acall("git_push", { runId: id });
   assert.equal(p.pushed, true);
@@ -94,7 +99,8 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
   assert.match(sh(["log", "-1", "--format=%B", ws.branch], remote), /AB#42/);
   // change-request ledger committed with the PR, grouped by requester
   const ledgerFile = sh(["ls-tree", "-r", "--name-only", ws.branch, "changes/"], remote);
-  assert.equal(ledgerFile, "changes/ann/2026-12-14-wi42.md");
+  assert.match(ledgerFile, /^changes\/ann\/\d{4}-\d{2}-\d{2}-wi42\.md$/);
+  assert.equal(ledgerFile.slice(12, 22), new Date().toISOString().slice(0, 10), "file is dated on delivery");
   const ledgerText = sh(["show", `${ws.branch}:${ledgerFile}`], remote);
   assert.match(ledgerText, /Requested by \| Ann PM <ann@example.com>/);
   assert.match(ledgerText, /Review \| approved after 1 fix cycle/);
@@ -103,9 +109,6 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
   assert.equal(listed.length, 1);
   assert.deepEqual(listed[0].filesChanged.sort(), ["NOTES.md", "app.txt"]);
 
-  // PR gate open only for this branch in creating_pull_request
-  assert.equal(gate("mcp__plugin_ipayout_ado__repo_pull_request_write", { action: "create", isDraft: true, sourceRefName: `refs/heads/${ws.branch}` }), null);
-  assert.ok(gate("mcp__plugin_ipayout_ado__repo_pull_request_write", { action: "create", isDraft: true, sourceRefName: "refs/heads/other" }));
   await assert.rejects(acall("run_update", { runId: id, to: "updating_work_item" }), /set pr first/);
   await acall("run_update", { runId: id, pr: { id: 7, url: "https://dev.azure.com/o/p/_git/demo/pullrequest/7" }, to: "updating_work_item" });
   await assert.rejects(acall("run_update", { runId: id, to: "completed" }), /work item update/);
@@ -114,6 +117,8 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
   // AT-14: report is truthful about the failed ticket update
   const rep = call("run_get", { runId: id, audit: true });
   assert.match(rep.report, /COMPLETED/);
+  assert.match(rep.report, /Plan critique: pass/);
+  assert.match(rep.report, /Delivery critique: concerns/);
   assert.match(rep.report, /FAILED: 403/);
   assert.ok(rep.audit.some((e) => e.event === "push" && e.ok));
   assert.equal(readFileSync(join(tmp, "ws", "demo", "app.txt"), "utf8"), "user's unsaved work\n");
@@ -125,6 +130,7 @@ test("AT-10: review limit reached -> blocked, no delivery", async () => {
   await acall("run_update", { runId: id, to: "discovering_repository" });
   await acall("run_update", { runId: id, repo: { name: "demo" }, to: "planning" });
   await acall("run_update", { runId: id, plan: { ...PLAN, checks: [{ name: "always", run: "true" }] }, to: "awaiting_plan_approval" });
+  call("critique_record", { runId: id, stage: "plan", verdict: "pass", summary: "ok" });
   call("run_approve", { runId: id, gate: "plan", summary: "ok" });
   await acall("workspace_prepare", { runId: id, ...REPO });
   for (let i = 1; i <= 3; i++) {

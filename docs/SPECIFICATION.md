@@ -52,7 +52,7 @@ A human always reviews and merges.
 | Source control + PRs | **Azure Repos** (Git) | Client's existing tool. Draft PRs, work-item links. |
 | Agent runtime | **Claude Code in Claude Desktop** (Code tab), CLI also works | Everyone already has Claude Desktop. |
 | Model | Team's Claude subscription (Opus/Sonnet chosen by user) | No per-use API billing. |
-| Azure DevOps access | **Microsoft Azure DevOps MCP server** `@azure-devops/mcp` (local stdio, via `npx`) | Official Microsoft server. Browser sign-in with the user's own Microsoft account — no PAT. |
+| Azure DevOps access | **Plugin MCP server** (`factory`) with Azure DevOps REST tools | One Microsoft device-code sign-in per user, kept in the OS keychain; no localhost, no PAT, no npx. |
 | Packaging | **Claude Code plugin** `ipayout` in a private marketplace repo (this repo, hosted in Azure Repos) | One install; one version for the whole team; updates by `git push`. |
 | Safety | Claude Code **hooks** (Node.js, no extra packages) + read-only **Reviewer subagent** | Blocks secrets, force pushes, merges, network calls. |
 | Local git | git + Git Credential Manager (ships with Git for Windows / macOS Homebrew git) | `git push` to Azure Repos uses the same Microsoft sign-in. |

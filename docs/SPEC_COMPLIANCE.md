@@ -9,10 +9,10 @@ different component, **Open** = not in this version.
 |---|---|---|
 | VS Code extension UI | Claude Code plugin — runs in Claude Desktop (Code tab), the Claude Code VS Code extension and the CLI. Skills = commands, chat = natural language, permission prompts = approvals | Adapted |
 | Local Python agent runtime + LangGraph | `factory` MCP server (`scripts/factory-mcp.mjs`, Node, zero deps) owns the state machine, checkpoints, gates and audit; Claude Code is the agent loop | Adapted |
-| MCP client + Azure DevOps MCP | Claude Code is the MCP client; Microsoft `@azure-devops/mcp@2.11.1` (`ado`) + narrow local `factory` tools | Done |
+| MCP client + Azure DevOps MCP | Claude Code is the MCP client; **one plugin MCP server** with Azure DevOps REST tools (spec §6 REST fallback) instead of Microsoft's `@azure-devops/mcp` — one sign-in, no localhost, no npx, no merge/approve tools exist | Adapted |
 | LLM provider configurable | Users' Claude seats; model chosen in Claude; reviewer `model` set in `agents/reviewer.md` | Done |
 | SQLite state | JSON checkpoints (atomic write) + JSONL audit in `~/.ipayout/runs` | Adapted |
-| Identity: Entra ID | Browser (Entra) sign-in per user; fallbacks azcli / PAT in OS keychain | Done |
+| Identity: Entra ID | One Entra **device-code** sign-in per user and machine, refresh token in the OS keychain; fallbacks azcli / PAT | Done |
 
 ## Agents (spec §7)
 | Role | Where | Status |
@@ -84,3 +84,11 @@ different component, **Open** = not in this version.
 |---|---|---|
 | Verify what each user can access | `factory` `access_check`: identity vs configured email, visible projects, work item read/write, per repo read / contribute / create branch / pull request, `config.allowed_repos`. A run refuses to start work on a repo the user cannot deliver to. | Done (`tests/access.test.mjs`, factory test) |
 | Track every change request by requester | `git_push` commits `changes/<requester>/<date>-wi<id>.md` with the PR (requester, ticket, criteria, plan, files, checks, review, approvals, run id). `/ipayout:history` groups, filters, exports CSV/Markdown. One file per request → no merge conflicts. | Done (`tests/factory.test.mjs`) |
+
+## Multi-agent (client request)
+| Agent | Role | Gate |
+|---|---|---|
+| Developer (main session) | clarifies with the user (question dialogs), plans, codes in the worktree | — |
+| Critic (`agents/critic.md`) | challenges the plan before plan approval and the finished change before delivery approval | `run_approve` needs `critique_record`; `block` needs the user's explicit override |
+| Reviewer (`agents/reviewer.md`) | independent code review of the real diff and recorded checks | delivery needs `approved`; ≤ 2 fix cycles |
+| Factory (MCP server) | does every Azure DevOps and git action, moves the ticket (Doing at build start, In Review at PR), notifies reviewers | deterministic state machine |
