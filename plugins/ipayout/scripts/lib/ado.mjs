@@ -122,10 +122,19 @@ export async function updateWorkItem(settings, id, { category, stateOverride, ad
   const target = category ? pickState(states, category, stateOverride) : null;
   const tags = splitTags(f["System.Tags"]).filter((t) => !removeTags.map((x) => x.toLowerCase()).includes(t.toLowerCase()));
   for (const t of addTags) if (!tags.some((x) => x.toLowerCase() === t.toLowerCase())) tags.push(t);
-  const ops = [{ op: "test", path: "/rev", value: wi.rev }, { op: "add", path: "/fields/System.Tags", value: tags.join("; ") }];
+  // "add" on System.Tags only merges new tags in; "replace" is needed so removed tags really disappear.
+  const tagOp = f["System.Tags"] ? "replace" : "add";
+  const ops = [{ op: "test", path: "/rev", value: wi.rev }, { op: tagOp, path: "/fields/System.Tags", value: tags.join("; ") }];
   if (target && target !== f["System.State"]) ops.push({ op: "add", path: "/fields/System.State", value: target });
   if (assignTo) ops.push({ op: "add", path: "/fields/System.AssignedTo", value: assignTo });
   await send("PATCH", `${pbase}/_apis/wit/workitems/${id}?api-version=7.1`, header, ops, "application/json-patch+json");
+  // Read back and verify — never report an update that did not really happen.
+  const after = (await get(`${pbase}/_apis/wit/workitems/${id}?api-version=7.1`, header)).fields;
+  const norm = (t) => splitTags(t).map((x) => x.toLowerCase()).sort().join(";");
+  const wantState = target || f["System.State"];
+  if (after["System.State"] !== wantState || norm(after["System.Tags"]) !== norm(tags.join(";"))) {
+    throw new Error(`ticket #${id} did not take the update: state ${after["System.State"]} (wanted ${wantState}), tags "${after["System.Tags"] || ""}" (wanted "${tags.join("; ")}")`);
+  }
   if (comment) await send("POST", `${pbase}/_apis/wit/workItems/${id}/comments?format=markdown&api-version=7.1-preview.4`, header, { text: comment });
-  return { from: f["System.State"], to: target || f["System.State"], tags: tags.join("; "), stateChanged: !!target && target !== f["System.State"] };
+  return { from: f["System.State"], to: after["System.State"], tags: after["System.Tags"] || "", stateChanged: after["System.State"] !== f["System.State"] };
 }

@@ -61,17 +61,33 @@ test("work item status: picks state by category and sends a revision-tested patc
   assert.equal(pickState(basic, "InProgress", "auto"), "Doing");
   assert.equal(pickState(basic, "Resolved", "auto"), null, "Basic has no review state → state unchanged");
   const calls = [];
+  let patched = false;
   globalThis.fetch = async (url, opts = {}) => {
     calls.push({ url, method: opts.method || "GET", body: opts.body });
     const json = (b) => ({ ok: true, status: 200, headers: new Map([["content-type", "application/json"]]), json: async () => b, text: async () => JSON.stringify(b) });
-    if (url.includes("/workitems/1?")) return json({ rev: 3, fields: { "System.WorkItemType": "Issue", "System.State": "To Do", "System.Tags": "repo:shield.ai; needs-info" } });
+    if (opts.method === "PATCH") patched = true;
+    if (url.includes("/workitems/1?")) return json(patched
+      ? { rev: 4, fields: { "System.WorkItemType": "Issue", "System.State": "Doing", "System.Tags": "claude-active; repo:shield.ai" } }
+      : { rev: 3, fields: { "System.WorkItemType": "Issue", "System.State": "To Do", "System.Tags": "repo:shield.ai; needs-info" } });
     if (url.includes("/states")) return json({ value: basic });
     return json({});
   };
   const r = await updateWorkItem(settings, 1, { category: "InProgress", addTags: ["claude-active"], removeTags: ["needs-info"], assignTo: "dev@contoso.com", comment: "started" }, { header: "Basic eA==" });
-  assert.deepEqual(r, { from: "To Do", to: "Doing", tags: "repo:shield.ai; claude-active", stateChanged: true });
+  assert.deepEqual(r, { from: "To Do", to: "Doing", tags: "claude-active; repo:shield.ai", stateChanged: true });
   const patch = JSON.parse(calls.find((c) => c.method === "PATCH").body);
   assert.deepEqual(patch[0], { op: "test", path: "/rev", value: 3 });
+  assert.deepEqual(patch[1], { op: "replace", path: "/fields/System.Tags", value: "repo:shield.ai; claude-active" }, "replace, so removed tags disappear");
   assert.ok(patch.some((o) => o.path === "/fields/System.State" && o.value === "Doing"));
   assert.ok(calls.some((c) => c.method === "POST" && c.url.includes("/comments")));
+});
+
+test("work item status: a silently ignored update is reported as a failure", async () => {
+  const { updateWorkItem } = await import("../scripts/lib/ado.mjs");
+  globalThis.fetch = async (url, opts = {}) => {
+    const json = (b) => ({ ok: true, status: 200, headers: new Map([["content-type", "application/json"]]), json: async () => b, text: async () => JSON.stringify(b) });
+    if (url.includes("/workitems/1?")) return json({ rev: 3, fields: { "System.WorkItemType": "Issue", "System.State": "Doing", "System.Tags": "claude-active; in-review" } });
+    if (url.includes("/states")) return json({ value: [{ name: "Doing", category: "InProgress" }] });
+    return json({});
+  };
+  await assert.rejects(updateWorkItem(settings, 1, { removeTags: ["claude-active"] }, { header: "Basic eA==" }), /did not take the update/);
 });
