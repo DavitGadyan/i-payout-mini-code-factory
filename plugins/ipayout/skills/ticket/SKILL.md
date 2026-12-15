@@ -50,12 +50,12 @@ Plan = `summary`, `acceptanceCriteria` (ticket criteria verbatim + the user's cl
 - Yes → `factory` `run_approve gate: plan` (Claude Code shows a confirmation; the user must accept).
 - Changes requested → update the plan (`run_update to: planning`, then again).
 - No → `run_cancel`.
-After approval: ticket → active state (CONVENTIONS mapping), assignee ME, tag `claude-active`, Started
-comment. Record each result with `run_update workItemUpdate:{action, ok, detail}`.
+After approval the build starts in step 5; the factory itself moves the ticket to its in-progress state.
 
 ## 5. Implement
-`factory` `workspace_prepare` (repo, remoteUrl, defaultBranch). Edit files **only under `editHere`** (the
-worktree). Follow the repo's `CLAUDE.md`. Add/adjust tests for every behaviour change.
+`factory` `workspace_prepare` (repo, remoteUrl, defaultBranch). It verifies access and **immediately moves
+the ticket to its in-progress state** (assignee ME, tag `claude-active`, "started building" comment); if that
+update fails it refuses to build — show the error. Then edit files **only under `editHere`** (the worktree). Follow the repo's `CLAUDE.md`. Add/adjust tests for every behaviour change.
 
 ## 6. Checks
 `factory` `run_checks`. Show each command, exit code and the key output lines. Failed → fix and run again
@@ -76,8 +76,8 @@ It returns JSON. Record it with `factory` `review_record` exactly as returned.
 - `repo_pull_request` `list` with that sourceRefName → if a PR exists use it; else `repo_pull_request_write`
   `create` (`isDraft: true`, `workItems: "<id>"`, title `#<id> <title>`, description: ticket link, changes,
   checks with exit codes, review decision + findings, risks, run id). `run_update pr:{id,url} to: updating_work_item`.
-- Ticket: review state (CONVENTIONS mapping), tags `-claude-active +in-review`, PR comment. Record each
-  result with `run_update workItemUpdate`, then `run_update to: completed`.
+- `run_update pr` makes the factory move the ticket to its review state, tag `in-review`, and comment the PR
+  link; the result is in `workItemUpdates` (show it truthfully). Then `run_update to: completed`.
 - `git_push` also commits the change record `changes/<requester>/<date>-wi<id>.md` (who asked, criteria,
   plan, files, checks, review, approvals) — it ships in the PR, so the team tracks every request in git.
 - Finish with `run_get` and show its `report` (truthful: failures are listed as failures).

@@ -54,3 +54,24 @@ test("only Azure DevOps remotes are permission-checked", () => {
   assert.ok(isAzureDevOpsUrl("https://contoso.visualstudio.com/Payments/_git/x"));
   assert.ok(!isAzureDevOpsUrl("/tmp/remote.git"));
 });
+
+test("work item status: picks state by category and sends a revision-tested patch + comment", async () => {
+  const { pickState, updateWorkItem } = await import("../scripts/lib/ado.mjs");
+  const basic = [{ name: "To Do", category: "Proposed" }, { name: "Doing", category: "InProgress" }, { name: "Done", category: "Completed" }];
+  assert.equal(pickState(basic, "InProgress", "auto"), "Doing");
+  assert.equal(pickState(basic, "Resolved", "auto"), null, "Basic has no review state → state unchanged");
+  const calls = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    calls.push({ url, method: opts.method || "GET", body: opts.body });
+    const json = (b) => ({ ok: true, status: 200, headers: new Map([["content-type", "application/json"]]), json: async () => b, text: async () => JSON.stringify(b) });
+    if (url.includes("/workitems/1?")) return json({ rev: 3, fields: { "System.WorkItemType": "Issue", "System.State": "To Do", "System.Tags": "repo:shield.ai; needs-info" } });
+    if (url.includes("/states")) return json({ value: basic });
+    return json({});
+  };
+  const r = await updateWorkItem(settings, 1, { category: "InProgress", addTags: ["claude-active"], removeTags: ["needs-info"], assignTo: "dev@contoso.com", comment: "started" }, { header: "Basic eA==" });
+  assert.deepEqual(r, { from: "To Do", to: "Doing", tags: "repo:shield.ai; claude-active", stateChanged: true });
+  const patch = JSON.parse(calls.find((c) => c.method === "PATCH").body);
+  assert.deepEqual(patch[0], { op: "test", path: "/rev", value: 3 });
+  assert.ok(patch.some((o) => o.path === "/fields/System.State" && o.value === "Doing"));
+  assert.ok(calls.some((c) => c.method === "POST" && c.url.includes("/comments")));
+});

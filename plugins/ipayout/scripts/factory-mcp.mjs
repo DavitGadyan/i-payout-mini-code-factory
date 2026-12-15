@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { loadSettings, publicSettings } from "./lib/settings.mjs";
 import { RunError, RunStore, TERMINAL } from "./lib/runs.mjs";
 import * as G from "./lib/git.mjs";
-import { accessCheck, gitAuthEnv, isAzureDevOpsUrl } from "./lib/ado.mjs";
+import { accessCheck, gitAuthEnv, isAzureDevOpsUrl, updateWorkItem } from "./lib/ado.mjs";
 import { readLedgerDir, writeLedger } from "./lib/ledger.mjs";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -118,9 +118,9 @@ const TOOLS = {
   },
 
   run_update: {
-    description: "Record workflow facts and move the run to the next state. Fields: repo {name,id,remoteUrl,defaultBranch} (in discovering_repository), plan {summary,acceptanceCriteria[],changes[],checks[{name,run,cwd}],risks[],questions[]} (in planning), pr {id,url} (in creating_pull_request), workItemUpdate {action,ok,detail}, note. `to` = next state; invalid transitions are rejected.",
+    description: "Record workflow facts and move the run to the next state. Fields: repo {name,id,remoteUrl,defaultBranch} (in discovering_repository), plan {summary,acceptanceCriteria[],clarifications[],changes[],checks[{name,run,cwd}],risks[],questions[]} (in planning), pr {id,url} (in creating_pull_request — the factory then moves the ticket to the review state, tags in-review and comments the PR link), workItemUpdate {action,ok,detail}, note. `to` = next state; invalid transitions are rejected.",
     schema: { runId: { type: "string" }, to: { type: "string" }, reason: { type: "string" }, repo: { type: "object" }, plan: { type: "object" }, pr: { type: "object" }, workItemUpdate: { type: "object" }, note: { type: "string" }, required: ["runId"] },
-    run(a) {
+    async run(a) {
       const run = store.get(a.runId);
       if (a.repo) { need(["discovering_repository", "blocked"].includes(run.state), "repo can only be set during discovering_repository"); run.repo = a.repo; }
       if (a.plan) {
@@ -128,7 +128,23 @@ const TOOLS = {
         for (const k of ["summary", "acceptanceCriteria", "changes", "checks"]) need(a.plan[k], `plan.${k} is required`);
         run.plan = a.plan;
       }
-      if (a.pr) { need(run.state === "creating_pull_request", "pr can only be set in creating_pull_request"); need(a.pr.id && a.pr.url, "pr.id and pr.url are required (from the tool result)"); run.pr = a.pr; }
+      if (a.pr) {
+        need(run.state === "creating_pull_request", "pr can only be set in creating_pull_request");
+        need(a.pr.id && a.pr.url, "pr.id and pr.url are required (from the tool result)");
+        run.pr = a.pr;
+        if (isAzureDevOpsUrl(run.workspace?.remoteUrl) && run.kind === "ticket") {
+          try {
+            const last = latestChecks(run).map((c) => `${c.name} ${c.passed ? "passed" : "FAILED"}`).join(", ");
+            const r = await updateWorkItem(settings, run.workItemId, {
+              category: "Resolved", stateOverride: policy.states?.review, addTags: ["in-review"], removeTags: ["claude-active"],
+              comment: `🤖 **Claude Code** opened draft PR [!${a.pr.id}](${a.pr.url}) — checks: ${last || "none"}, review: ${run.review.decision}. A human reviews and merges.`,
+            });
+            run.workItemUpdates.push({ action: "in_review", ok: true, detail: `${r.from} → ${r.to}; tags: ${r.tags}`, at: new Date().toISOString() });
+          } catch (e) {
+            run.workItemUpdates.push({ action: "in_review", ok: false, detail: e.message, at: new Date().toISOString() });
+          }
+        }
+      }
       if (a.workItemUpdate) run.workItemUpdates.push({ ...a.workItemUpdate, at: new Date().toISOString() });
       if (a.note) store.audit(run.id, { actor: "agent", event: "note", note: a.note });
       store.save(run);
@@ -164,7 +180,7 @@ const TOOLS = {
   },
 
   workspace_prepare: {
-    description: "Create the isolated worktree and task branch for the run (clones the repo into the workspace if missing). Never touches the user's own checkout. Idempotent.",
+    description: "Start the build: verify access, move the ticket to its in-progress state (assignee, tag claude-active, comment) — refusing to build if that fails — then create the isolated worktree and task branch (clones the repo into the workspace if missing). Never touches the user's own checkout. Idempotent.",
     schema: { runId: { type: "string" }, repo: { type: "string" }, remoteUrl: { type: "string" }, defaultBranch: { type: "string" }, branch: { type: "string" }, required: ["runId", "repo", "remoteUrl", "defaultBranch"] },
     async run(a) {
       const run = store.get(a.runId);
@@ -181,6 +197,23 @@ const TOOLS = {
         run.access = { identity: access.identity, repo: a.repo, permissions: { read: true, contribute: true, createBranch: true, pullRequest: true }, workItemsWrite: true, checkedAt: access.checkedAt };
         store.save(run);
         store.audit(run.id, { actor: "factory", event: "access_verified", identity: access.identity.account, repo: a.repo });
+        if (run.kind === "ticket" && !run.workItemUpdates.some((u) => u.action === "build_started" && u.ok)) {
+          // The ticket shows "in progress" the moment the build starts — done here, so it cannot be skipped.
+          try {
+            const r = await updateWorkItem(settings, run.workItemId, {
+              category: "InProgress", stateOverride: policy.states?.active, addTags: ["claude-active"], removeTags: ["needs-info"],
+              assignTo: access.identity.account || settings.email,
+              comment: `🤖 **Claude Code** started building this ticket for ${access.identity.name || settings.email} (run \`${run.id}\`).\n\nPlan: ${run.plan?.summary || ""}`,
+            });
+            run.workItemUpdates.push({ action: "build_started", ok: true, detail: `${r.from} → ${r.to}; tags: ${r.tags}`, at: new Date().toISOString() });
+            store.save(run);
+            store.audit(run.id, { actor: "factory", event: "work_item_updated", action: "build_started", from: r.from, to: r.to });
+          } catch (e) {
+            run.workItemUpdates.push({ action: "build_started", ok: false, detail: e.message, at: new Date().toISOString() });
+            store.save(run);
+            throw new RunError(`could not set ticket #${run.workItemId} to in progress, so the build was not started: ${e.message}`);
+          }
+        }
       }
       const authEnv = isAzureDevOpsUrl(a.remoteUrl) ? await gitAuthEnv(settings) : {};
       const ws = G.prepareWorkspace({ settings, run, repo: a.repo, remoteUrl: a.remoteUrl, defaultBranch: a.defaultBranch, branch: a.branch, authEnv });

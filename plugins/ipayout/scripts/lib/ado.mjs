@@ -33,7 +33,7 @@ export function isAzureDevOpsUrl(url) {
   return /^https:\/\/([^/@]+@)?(dev\.azure\.com|[\w-]+\.visualstudio\.com)\//i.test(String(url || ""));
 }
 
-async function get(url, header) {
+export async function get(url, header) {
   const res = await fetch(url, { headers: { Authorization: header, Accept: "application/json" } });
   if (res.status === 401 || res.status === 403) throw Object.assign(new Error(`not authorized (${res.status}) for ${new URL(url).pathname}`), { status: res.status });
   if (res.status === 203 || (res.headers.get("content-type") || "").includes("text/html")) throw Object.assign(new Error("sign-in rejected (got a sign-in page)"), { status: 401 });
@@ -91,4 +91,41 @@ export async function accessCheck(settings, { header } = {}) {
   }));
   result.repos.forEach((r) => { r.canDeliver = r.read && r.contribute && r.createBranch && r.pullRequest && r.allowedByPolicy; });
   return result;
+}
+
+// ---------- work item status updates (done by the factory itself, so they cannot be skipped) ----------
+async function send(method, url, header, body, contentType = "application/json") {
+  const res = await fetch(url, { method, headers: { Authorization: header, "Content-Type": contentType, Accept: "application/json" }, body: JSON.stringify(body) });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${method} ${new URL(url).pathname} → ${res.status} ${text.slice(0, 300)}`);
+  return text ? JSON.parse(text) : {};
+}
+
+/** Pick the target state by process category, never by hard-coded name. */
+export function pickState(states, category, override) {
+  if (override && override !== "auto") return states.find((s) => s.name === override)?.name || null;
+  return states.find((s) => s.category === category)?.name || null;
+}
+
+const splitTags = (t) => String(t || "").split(";").map((x) => x.trim()).filter(Boolean);
+
+/**
+ * Update a work item: move to the state of `category` (if the process has one), set tags, assignee, comment.
+ * Uses a revision test so a concurrent change is detected instead of overwritten.
+ */
+export async function updateWorkItem(settings, id, { category, stateOverride, addTags = [], removeTags = [], assignTo, comment }, { header } = {}) {
+  header = header || (await authHeader(settings));
+  const pbase = `https://dev.azure.com/${encodeURIComponent(settings.org)}/${encodeURIComponent(settings.project)}`;
+  const wi = await get(`${pbase}/_apis/wit/workitems/${id}?api-version=7.1`, header);
+  const f = wi.fields;
+  const states = (await get(`${pbase}/_apis/wit/workitemtypes/${encodeURIComponent(f["System.WorkItemType"])}/states?api-version=7.1`, header)).value || [];
+  const target = category ? pickState(states, category, stateOverride) : null;
+  const tags = splitTags(f["System.Tags"]).filter((t) => !removeTags.map((x) => x.toLowerCase()).includes(t.toLowerCase()));
+  for (const t of addTags) if (!tags.some((x) => x.toLowerCase() === t.toLowerCase())) tags.push(t);
+  const ops = [{ op: "test", path: "/rev", value: wi.rev }, { op: "add", path: "/fields/System.Tags", value: tags.join("; ") }];
+  if (target && target !== f["System.State"]) ops.push({ op: "add", path: "/fields/System.State", value: target });
+  if (assignTo) ops.push({ op: "add", path: "/fields/System.AssignedTo", value: assignTo });
+  await send("PATCH", `${pbase}/_apis/wit/workitems/${id}?api-version=7.1`, header, ops, "application/json-patch+json");
+  if (comment) await send("POST", `${pbase}/_apis/wit/workItems/${id}/comments?format=markdown&api-version=7.1-preview.4`, header, { text: comment });
+  return { from: f["System.State"], to: target || f["System.State"], tags: tags.join("; "), stateChanged: !!target && target !== f["System.State"] };
 }

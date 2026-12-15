@@ -46,10 +46,10 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
   assert.equal(run.state, "analyzing_requirements");
   assert.equal(call("run_start", { workItemId: 42, title: "x", requestedBy: {} }).resumed, true, "no duplicate run");
 
-  assert.throws(() => call("run_update", { runId: id, to: "implementing" }), /cannot go/);
-  call("run_update", { runId: id, to: "discovering_repository" });
-  call("run_update", { runId: id, repo: { name: "demo" }, to: "planning" });
-  call("run_update", { runId: id, plan: PLAN, to: "awaiting_plan_approval" });
+  await assert.rejects(acall("run_update", { runId: id, to: "implementing" }), /cannot go/);
+  await acall("run_update", { runId: id, to: "discovering_repository" });
+  await acall("run_update", { runId: id, repo: { name: "demo" }, to: "planning" });
+  await acall("run_update", { runId: id, plan: PLAN, to: "awaiting_plan_approval" });
 
   // AT-05: no workspace before plan approval; approval dialog is forced
   await assert.rejects(acall("workspace_prepare", { runId: id, ...REPO }), /after plan approval/);
@@ -106,10 +106,10 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
   // PR gate open only for this branch in creating_pull_request
   assert.equal(gate("mcp__plugin_ipayout_ado__repo_pull_request_write", { action: "create", isDraft: true, sourceRefName: `refs/heads/${ws.branch}` }), null);
   assert.ok(gate("mcp__plugin_ipayout_ado__repo_pull_request_write", { action: "create", isDraft: true, sourceRefName: "refs/heads/other" }));
-  assert.throws(() => call("run_update", { runId: id, to: "updating_work_item" }), /set pr first/);
-  call("run_update", { runId: id, pr: { id: 7, url: "https://dev.azure.com/o/p/_git/demo/pullrequest/7" }, to: "updating_work_item" });
-  assert.throws(() => call("run_update", { runId: id, to: "completed" }), /work item update/);
-  call("run_update", { runId: id, workItemUpdate: { action: "state->Doing + tag in-review", ok: false, detail: "403" }, to: "completed" });
+  await assert.rejects(acall("run_update", { runId: id, to: "updating_work_item" }), /set pr first/);
+  await acall("run_update", { runId: id, pr: { id: 7, url: "https://dev.azure.com/o/p/_git/demo/pullrequest/7" }, to: "updating_work_item" });
+  await assert.rejects(acall("run_update", { runId: id, to: "completed" }), /work item update/);
+  await acall("run_update", { runId: id, workItemUpdate: { action: "state->Doing + tag in-review", ok: false, detail: "403" }, to: "completed" });
 
   // AT-14: report is truthful about the failed ticket update
   const rep = call("run_get", { runId: id, audit: true });
@@ -122,9 +122,9 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
 test("AT-10: review limit reached -> blocked, no delivery", async () => {
   const { run } = call("run_start", { workItemId: 43, title: "Limit test", requestedBy: { name: "Bob", email: "bob@example.com" } });
   const id = run.id;
-  call("run_update", { runId: id, to: "discovering_repository" });
-  call("run_update", { runId: id, repo: { name: "demo" }, to: "planning" });
-  call("run_update", { runId: id, plan: { ...PLAN, checks: [{ name: "always", run: "true" }] }, to: "awaiting_plan_approval" });
+  await acall("run_update", { runId: id, to: "discovering_repository" });
+  await acall("run_update", { runId: id, repo: { name: "demo" }, to: "planning" });
+  await acall("run_update", { runId: id, plan: { ...PLAN, checks: [{ name: "always", run: "true" }] }, to: "awaiting_plan_approval" });
   call("run_approve", { runId: id, gate: "plan", summary: "ok" });
   await acall("workspace_prepare", { runId: id, ...REPO });
   for (let i = 1; i <= 3; i++) {
@@ -142,5 +142,5 @@ test("AT-15: runs survive restart and can be listed and cancelled", async () => 
   assert.ok(active.some((r) => r.workItemId === 43));
   const id = active.find((r) => r.workItemId === 43).id;
   assert.equal(call("run_cancel", { runId: id }).state, "cancelled");
-  assert.throws(() => call("run_update", { runId: id, to: "planning" }), /cancelled/);
+  await assert.rejects(acall("run_update", { runId: id, to: "planning" }), /cancelled/);
 });
