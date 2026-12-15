@@ -1,81 +1,89 @@
-# i-payout mini code factory — Ticket-to-PR on Claude Code
+# ipayout — AI Software Factory for Azure DevOps
 
-Turn an **Azure Boards** ticket into a reviewed **draft pull request** in **Azure Repos**, from the Code
-tab of **Claude Desktop**, with one command.
+**Pick a ticket on your Azure Board, and Claude turns it into a tested, independently reviewed draft pull request
+— with you approving the plan and the delivery, and a human always merging.**
+
+It's a plugin for **Claude Desktop** (Code tab; also works in Claude Code CLI and VS Code). It talks to Azure DevOps
+only through **Microsoft's Azure DevOps MCP server**, signed in as *you*, so it can only see and change what you're
+allowed to. Nothing about a company, a project or a credential is built in — it's a blueprint any organization can
+install.
+
+## What matters most
+
+- **One ticket → one reviewed draft PR.** Claude reads the ticket, asks you about anything unclear, plans, codes,
+  runs the tests, and opens a draft PR linked to the ticket. The ticket moves to *in progress* and *In Review* on its own.
+- **Your own Microsoft sign-in, per session.** No tokens, no PATs, no git credentials, no app registration. The
+  sign-in ends with the session, so shared or swapped laptops keep nothing.
+- **Strict access.** You pick a project from the ones you can access; every step is limited to that project, your
+  repositories and the ticket you approved. Creating, deleting, voting and merging are blocked by code, not by
+  instructions.
+- **You decide twice.** You approve the plan before anything changes and the delivery before anything is
+  committed. A **critic** agent challenges both, and an independent **reviewer** agent checks the actual code.
+- **Nothing is claimed that didn't happen.** Ticket states, commits and the PR are recorded from Azure DevOps's
+  own answers. Every request is kept in the repo as a change record per requester, plus a full audit trail.
+
+## How it works
+
+Open **[docs/ipayout-flow-architecture.html](docs/ipayout-flow-architecture.html)** in a browser — an interactive
+map of the whole process (numbered steps on the arrows; hover an icon to highlight its flow, click for details,
+`+` tiles open to show their parts). It updates the original diagram in the Phase 1 proposal.
 
 ```
-/ipayout:ticket            (or: "implement the next ticket")
-  → picks an eligible ticket (asks if several), reads acceptance criteria
-  → not enough info? asks the author on the ticket, stops
-  → plan → critic agent challenges it ──▶ YOU APPROVE → ticket moves to Doing
-  → codes in an isolated worktree, runs allowlisted checks
-  → independent read-only reviewer (≤2 fix cycles)
-  → critic checks the result ──▶ YOU APPROVE → push → DRAFT PR linked to the ticket,
-    reviewers @mentioned → ticket to In Review
-  → truthful report + audit trail (/ipayout:runs)
+Ticket ① → /ipayout:start ② → Microsoft sign-in ③ → pick your project → read ticket ④ → clarify ⑤
+→ plan → critic ⑥ → YOU APPROVE ⑦ → branch + ticket "in progress" ⑧ → code copied in through MCP ⑨
+→ build + checks ⑩ → reviewer ⑪ → critic ⑫ → YOU APPROVE ⑬ → files committed through MCP ⑭
+→ draft PR + reviewers @mentioned ⑮ → ticket "In Review" ⑯ → human review & merge ⑰ (comments → /pr-fix ⑱)
 ```
 
-**A blueprint for any company:** no organization, project, user or credential is built in. Everything in Azure
-DevOps — tickets, branches, reading code, **committing the changes**, PRs — goes through **Microsoft's Azure DevOps
-MCP server** with each user's own Microsoft sign-in (per session; nothing stored, no git sign-in, no app
-registration). The user picks a project they can access, and every step is limited to that project, their
-repositories and an approved run.
-Three agents: developer, **critic** (plan + delivery), **reviewer** (code). A human always merges.
+## Install on Claude Desktop (each user, ~5 minutes)
 
-- Company admin: **[docs/COMPANY_SETUP.md](docs/COMPANY_SETUP.md)** (Entra app, publish, per-repo `.ipayout.json`).
-- Users: **[docs/INSTALL.md](docs/INSTALL.md)**.
+1. Install **Node.js LTS** (nodejs.org) and **Git** (git-scm.com — only used locally). Restart Claude Desktop.
+2. Claude Desktop → **Code** tab → **Select folder** → a workspace folder, e.g. `Documents/ai-work`.
+3. Click **+** → **Plugins** → **Add marketplace** → paste your company's plugin repository URL → install
+   **ipayout** → enter your **Azure DevOps organization** name (the part after `dev.azure.com/`).
+4. Type **`/ipayout:start`** → sign in with your work account in the browser → pick your project.
+5. Type **`/ipayout:board`** to see what needs attention, then **`/ipayout:ticket`** (or just say *"implement the
+   next ticket"*).
 
-## Quick start (user)
-1. Install **Node.js LTS** and **Git** (local diffs only).
-2. Claude Desktop → Code tab → install **ipayout** from your company's plugin repo; enter the organization.
-3. `/ipayout:start` → Microsoft sign-in opens → pick your project.
-4. `/ipayout:board`, then `/ipayout:ticket`.
+More detail and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md).
 
-Full steps for admin and developers: **[docs/INSTALL.md](docs/INSTALL.md)**.
-Demo: **[docs/DEMO.md](docs/DEMO.md)** · Specification: **[docs/SPECIFICATION.md](docs/SPECIFICATION.md)** · Spec compliance: **[docs/SPEC_COMPLIANCE.md](docs/SPEC_COMPLIANCE.md)**.
+## Set it up for another organization (admin, once)
+
+1. The Azure DevOps organization must be connected to **Microsoft Entra ID** (company orgs normally are).
+2. Copy this repository (at least `.claude-plugin/` and `plugins/ipayout/`) into a repository of your own — that
+   URL is what users add as the marketplace. Product repositories stay separate.
+3. Optional: install it for everyone through Claude managed settings (`extraKnownMarketplaces` + `enabledPlugins`).
+4. In each product repository, add `.ipayout.json` with the allowed check commands and the PR reviewers, and a
+   `CLAUDE.md` with the repo's rules.
+5. Recommended: add an **In Review** state (category *Resolved*) to your process — `/ipayout:admin` walks you through it.
+
+Step-by-step: [docs/COMPANY_SETUP.md](docs/COMPANY_SETUP.md).
 
 ## Commands
-| Command | Purpose |
+
+| Command | What it does |
 |---|---|
-| `/ipayout:start` | Microsoft sign-in (ado MCP), pick a project you can access, limit the session to it. |
-| `/ipayout:setup` | Readiness check: prerequisites, sign-in, project access, board states. |
-| `/ipayout:board` | Eligible tickets, in progress, answered questions, draft PRs, unfinished runs. |
-| `/ipayout:ticket [id]` | Ticket → approved plan → tested, reviewed draft PR (or questions to the author). |
-| `/ipayout:pr-fix <pr id>` | Act on PR review comments. |
-| `/ipayout:runs` | Run history, audit trail, resume or cancel. |
-| `/ipayout:admin` | One-time: add an In Review state to the board; show reviewers/settings. |
-| `/ipayout:history` | Every delivered change request, grouped by requester; CSV/Markdown export. |
+| `/ipayout:start` | Microsoft sign-in, pick a project you can access, limit the session to it |
+| `/ipayout:board` | Eligible tickets, work in progress, answered questions, draft PRs |
+| `/ipayout:ticket [id]` | One ticket → approved plan → tested, reviewed draft PR |
+| `/ipayout:pr-fix <repo> <pr>` | Act on PR review comments |
+| `/ipayout:runs` | Run history and audit trail; resume or cancel |
+| `/ipayout:history` | Every delivered request, grouped by who asked (CSV/Markdown export) |
+| `/ipayout:setup` · `/ipayout:admin` | Readiness check · company setup checklist |
 
-## Repository layout
+## Good to know
+
+- Changes are delivered by creating or updating **text files**; deleting, renaming or binary files are left to a person.
+- The temporary local copy holds up to 400 files per repository (adjustable in `plugins/ipayout/config.json`).
+- Claude never publishes, approves or merges a PR.
+
+## Repository
+
 ```
-.claude-plugin/marketplace.json        marketplace "ipayout-tools"
-.ipayout.json                          allowlisted checks for this repo (read from the default branch)
-plugins/ipayout/
-  .claude-plugin/plugin.json           manifest + one option: organization
-  config.json                          neutral policy only (no company data)
-  .mcp.json                            ado = Microsoft Azure DevOps MCP (per-session Microsoft sign-in) + factory (local)
-  scripts/ado-mcp.mjs                  starts @azure-devops/mcp for the configured organization
-  scripts/factory-mcp.mjs              session, run gates, scratch workspace, checks, diff, delivery list, change record
-  scripts/lib/{settings,runs,git}.mjs  shared code
-  scripts/lib/session.mjs              per-session org/project/repos chosen by the user
-  scripts/lib/evidence.mjs             ticket/branch/PR results taken from real Azure DevOps responses
-  scripts/lib/ledger.mjs               change-request records committed as changes/<requester>/…
-  scripts/guard.mjs                    PreToolUse: safety rules, Azure DevOps scope gates, workflow gates, approvals
-  scripts/audit.mjs                    PostToolUse: session context, Azure DevOps evidence, audit trail
-  scripts/session-end.mjs              SessionEnd: forget the session context
-  skills/{start,setup,board,ticket,pr-fix,runs,history,admin}/SKILL.md
-  agents/critic.md                     adversarial critic: plan before approval, result before delivery
-  agents/reviewer.md                   independent read-only code reviewer, 13 policies, JSON decision
-  reference/CONVENTIONS.md             tags, state mapping, PR rules, Definition of Ready
-  tests/                               node --test plugins/ipayout/tests/*.test.mjs
-examples/payout-service/               demo FastAPI payout API (local example only — never pushed to product repos)
-docs/                                  COMPANY_SETUP, INSTALL, SPECIFICATION, SPEC_COMPLIANCE, DEMO, source documents
+.claude-plugin/marketplace.json   marketplace "ipayout-tools"
+plugins/ipayout/                  the plugin: skills, critic + reviewer agents, hooks, factory MCP, policy
+docs/                             architecture map, company setup, user guide, specification, compliance
+examples/payout-service/          small demo API (local example)
 ```
 
-## Change tracking
-Every delivered request is committed with its PR as `changes/<requester>/<date>-wi<id>.md`: who asked, when,
-acceptance criteria, plan, files, checks, review and approvals. `/ipayout:history` reports them.
-
-## Ticket conventions
-- Tag every ticket with `repo:<exact Azure Repos name>`.
-- Claude adds/removes `claude-active`, `needs-info`, `in-review`. Humans move tickets to Done after merge.
+Tests: `node --test plugins/ipayout/tests/*.test.mjs` · Validate: `claude plugin validate plugins/ipayout`
