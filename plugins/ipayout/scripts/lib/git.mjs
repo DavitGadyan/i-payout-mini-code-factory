@@ -3,8 +3,6 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-const ADO_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798";
-
 export function sh(cmd, args, { cwd, env, timeout = 120_000, input } = {}) {
   const r = spawnSync(cmd, args, {
     cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env }, timeout, input, encoding: "utf8",
@@ -21,21 +19,6 @@ export function mustGit(args, opts) {
   const r = git(args, opts);
   if (r.code !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.err || r.out}`);
   return r.out;
-}
-
-/** Extra git config (via env, never on the command line) so git can reach Azure Repos with the same sign-in. */
-export function gitAuthEnv(settings) {
-  let header = null;
-  if (settings.auth === "pat" && settings.pat) {
-    header = `Authorization: Basic ${Buffer.from(`:${settings.pat}`).toString("base64")}`;
-  } else if (settings.auth === "azcli") {
-    const r = sh(process.platform === "win32" ? "az.cmd" : "az",
-      ["account", "get-access-token", "--resource", ADO_RESOURCE, "--query", "accessToken", "-o", "tsv"], { timeout: 30_000 });
-    if (r.code === 0 && r.out) header = `Authorization: Bearer ${r.out}`;
-  }
-  // browser mode: git uses the user's own credential helper (Git Credential Manager signs in with the browser).
-  if (!header) return {};
-  return { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: header };
 }
 
 const norm = (u) => decodeURIComponent(String(u || "")).toLowerCase().replace(/^https?:\/\/[^@/]*@/, "https://").replace(/\.git$/, "").replace(/\/$/, "");
@@ -59,9 +42,8 @@ export const slugify = (s) =>
  * Find or clone the repository inside the approved workspace root and create an isolated worktree on the
  * task branch. The user's own checkout (and any uncommitted work in it) is never touched.
  */
-export function prepareWorkspace({ settings, run, repo, remoteUrl, defaultBranch, branch: wanted }) {
+export function prepareWorkspace({ settings, run, repo, remoteUrl, defaultBranch, branch: wanted, authEnv = {} }) {
   const root = resolve(settings.workspaceRoot);
-  const authEnv = gitAuthEnv(settings);
   let mainPath = null;
   let remote = matchingRemote(root, remoteUrl, repo);
   if (remote) mainPath = root;

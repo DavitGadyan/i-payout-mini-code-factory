@@ -47,9 +47,8 @@ claude.ai → Admin settings → Claude Code → Managed settings:
 
 ## Developer — 5 minutes
 
-1. **Install** Git (Windows: Git for Windows, defaults — includes Git Credential Manager; macOS: Git +
-   [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/releases)) and
-   **Node.js LTS** from nodejs.org. Restart Claude Desktop.
+1. **Install** Git (git-scm.com, defaults) and **Node.js LTS** (nodejs.org). Restart Claude Desktop.
+   No git sign-in setup: pushes use the same Azure DevOps browser sign-in.
 2. **Open a workspace folder** in the Code tab (e.g. `Documents/ipayout-work`). Claude clones repositories
    into it and works in isolated sub-folders, so your own changes are never touched.
 3. **Add the plugin** (skip if your admin did Step 2): **+** → Plugins → Add marketplace → paste the
@@ -73,7 +72,7 @@ Claude never merges. You review and merge the PR in Azure Repos.
 |---|---|
 | "You can't sign in here with a personal account" | The organization is not on Entra ID yet — admin Step 0. |
 | Not authorized / project missing | Admin adds you to the organization and project. |
-| Git sign-in fails on push | Install Git Credential Manager (step 1); sign in when the window opens. |
+| Push fails: not authorized | You need Contribute + Create branch on the repo — `/ipayout:setup` shows what is missing. |
 | "Blocked by i-payout guard" / "cannot go from … to …" | A safety gate stopped an unapproved or risky action. Intended. |
 | ipayout commands missing | **+** → Plugins → Manage → enable ipayout; check Node.js is installed. |
 

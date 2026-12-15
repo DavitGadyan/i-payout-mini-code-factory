@@ -45,7 +45,7 @@ different component, **Open** = not in this version.
 | # | Plugin | Status |
 |---|---|---|
 | 1–3 own identity, ADO permissions, no shared/hard-coded token | per-user sign-in; nothing stored in the repo | Done |
-| 4 tokens only in OS store | PAT option is `sensitive` (keychain); git auth passed via env, not command line | Done |
+| 4 tokens only in OS store | Browser sign-in tokens kept in memory only (`lib/signin.mjs`); PAT option is `sensitive` (keychain); git auth passed via env, never on the command line or disk | Done |
 | 5 never log secrets | `redact()` on all audit lines | Done |
 | 6–8 workspace roots, isolated branches, no shared working tree | worktree per run under the workspace root; user checkout untouched | Done |
 | 9 constrain commands | allowlisted checks, guard for network/credential/destructive commands | Done |

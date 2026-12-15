@@ -85,10 +85,10 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
 
   // AT-11: no push without delivery approval
   call("git_commit", { runId: id, message: "#42 Bump app to v2" });
-  assert.throws(() => call("git_push", { runId: id }), /not approved delivery/);
+  await assert.rejects(acall("git_push", { runId: id }), /not approved delivery/);
   assert.ok(gate("mcp__plugin_ipayout_ado__repo_pull_request_write", { action: "create", isDraft: true, sourceRefName: `refs/heads/${ws.branch}` }), "no PR before push");
   call("run_approve", { runId: id, gate: "delivery", summary: "ship it" });
-  const p = call("git_push", { runId: id });
+  const p = await acall("git_push", { runId: id });
   assert.equal(p.pushed, true);
   assert.equal(sh(["rev-parse", ws.branch], remote), p.sha, "remote really has the commit");
   assert.match(sh(["log", "-1", "--format=%B", ws.branch], remote), /AB#42/);
@@ -132,7 +132,7 @@ test("AT-10: review limit reached -> blocked, no delivery", async () => {
     assert.equal(out.state, i <= 2 ? "changes_requested" : "blocked");
   }
   assert.throws(() => call("run_approve", { runId: id, gate: "delivery", summary: "x" }), /approved review/);
-  assert.throws(() => call("git_push", { runId: id }), /awaiting_delivery_approval/);
+  await assert.rejects(acall("git_push", { runId: id }), /awaiting_delivery_approval/);
 });
 
 test("AT-15: runs survive restart and can be listed and cancelled", async () => {

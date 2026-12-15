@@ -11,9 +11,8 @@ Read-only. Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. Run every chec
 1. **Plugin** — `factory` `status`. FAIL if the tool is missing ("Install Node.js 20+ from nodejs.org,
    restart Claude"). Show ORG, PROJECT, ME, sign-in method. ME empty → FAIL "Plugins → ipayout → Configure →
    enter your Azure DevOps email".
-2. **Git** — from `status.prerequisites`: git missing → FAIL (git-scm.com). Sign-in method `browser` and no
-   Git Credential Manager → WARN "Windows: included in Git for Windows. macOS: install Git Credential
-   Manager from github.com/git-ecosystem/git-credential-manager/releases".
+2. **Git** — from `status.prerequisites`: git missing → FAIL (git-scm.com). No separate git sign-in is needed:
+   pushes use the same Azure DevOps sign-in.
 3. **Sign-in** — `ado` `core_list_projects`. A browser window may open: tell the user to sign in with ME.
    Errors:
    - "You can't sign in here with a personal account" → FAIL: "This organization is owned by a personal
@@ -23,7 +22,7 @@ Read-only. Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. Run every chec
 4. **Project** — PASS if PROJECT is listed (exact). Else FAIL and list the visible projects.
 5. **Access** — `factory` `access_check` (direct, read-only permission check for the signed-in user):
    - Identity: show name + account. `emailMatches: false` → FAIL "signed in as <account>, plugin email is ME —
-     sign in with ME or fix the email in Configure". Error "no git sign-in" → WARN with its hint.
+     sign in with ME or fix the email in Configure". A browser window may open once more for the same account (usually instant).
    - Work items: read/write in PROJECT (write missing → FAIL "ask the admin for Contributor").
    - Repositories: table `repo | read | contribute | create branch | pull request | allowed by policy | can deliver`.
      No repo with `canDeliver` → FAIL.

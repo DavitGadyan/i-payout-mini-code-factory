@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { loadSettings, publicSettings } from "./lib/settings.mjs";
 import { RunError, RunStore, TERMINAL } from "./lib/runs.mjs";
 import * as G from "./lib/git.mjs";
-import { accessCheck, isAzureDevOpsUrl } from "./lib/ado.mjs";
+import { accessCheck, gitAuthEnv, isAzureDevOpsUrl } from "./lib/ado.mjs";
 import { readLedgerDir, writeLedger } from "./lib/ledger.mjs";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -60,7 +60,6 @@ const TOOLS = {
         prerequisites: {
           node: process.version,
           git: v("git", ["--version"]),
-          gitCredentialManager: v("git", ["credential-manager", "--version"]),
           azCli: settings.auth === "azcli" ? v(win ? "az.cmd" : "az", ["version", "-o", "tsv"]) : "not needed",
         },
         workspaceRoot: settings.workspaceRoot,
@@ -183,7 +182,8 @@ const TOOLS = {
         store.save(run);
         store.audit(run.id, { actor: "factory", event: "access_verified", identity: access.identity.account, repo: a.repo });
       }
-      const ws = G.prepareWorkspace({ settings, run, repo: a.repo, remoteUrl: a.remoteUrl, defaultBranch: a.defaultBranch, branch: a.branch });
+      const authEnv = isAzureDevOpsUrl(a.remoteUrl) ? await gitAuthEnv(settings) : {};
+      const ws = G.prepareWorkspace({ settings, run, repo: a.repo, remoteUrl: a.remoteUrl, defaultBranch: a.defaultBranch, branch: a.branch, authEnv });
       run.workspace = ws;
       store.save(run);
       store.audit(run.id, { actor: "factory", event: "workspace_prepared", worktree: ws.worktree, branch: ws.branch, reused: ws.reused });
@@ -271,7 +271,7 @@ const TOOLS = {
   git_push: {
     description: "Push the task branch to Azure Repos. Allowed only after an approved review and the user's delivery approval, with everything committed and unchanged since review. Verifies the remote has the commit.",
     schema: { runId: { type: "string" }, required: ["runId"] },
-    run(a) {
+    async run(a) {
       const run = store.get(a.runId);
       const ws = run.workspace;
       need(run.state === "awaiting_delivery_approval", `push needs state awaiting_delivery_approval (is ${run.state})`);
@@ -292,7 +292,7 @@ const TOOLS = {
       const head = G.mustGit(["rev-parse", "HEAD"], { cwd: ws.worktree });
       need(head !== G.mustGit(["rev-parse", `${ws.remote}/${ws.base}`], { cwd: ws.worktree }), "no commits to push");
       store.transition(run, "pushing_branch", { actor: "factory", reason: "delivery approved", force: true });
-      const env = G.gitAuthEnv(settings);
+      const env = isAzureDevOpsUrl(ws.remoteUrl) ? await gitAuthEnv(settings) : {};
       const remoteSha = () => (G.git(["ls-remote", ws.remote, `refs/heads/${ws.branch}`], { cwd: ws.worktree, env, timeout: 60_000 }).out.split(/\s+/)[0] || "");
       let pushed = remoteSha() === head; // idempotent: already there
       let error = null;
@@ -307,7 +307,7 @@ const TOOLS = {
       store.audit(run.id, { actor: "factory", event: "push", ok: pushed, sha: head, error });
       if (!pushed) {
         store.transition(fresh, "blocked", { actor: "factory", reason: `push failed: ${error}` });
-        return { pushed: false, error, hint: "Sign-in for git failed or no permission. Run /ipayout:setup, then resume with /ipayout:runs." };
+        return { pushed: false, error, hint: "No permission or sign-in expired. Run /ipayout:setup, then resume with /ipayout:runs." };
       }
       store.transition(fresh, fresh.kind === "ticket" ? "creating_pull_request" : "updating_work_item", { actor: "factory", reason: "push verified", force: true });
       return { pushed: true, sha: head, sourceRefName: `refs/heads/${ws.branch}`, targetRefName: `refs/heads/${ws.base}`, state: fresh.state };
