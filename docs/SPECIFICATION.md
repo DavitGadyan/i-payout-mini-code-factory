@@ -52,10 +52,10 @@ A human always reviews and merges.
 | Source control + PRs | **Azure Repos** (Git) | Client's existing tool. Draft PRs, work-item links. |
 | Agent runtime | **Claude Code in Claude Desktop** (Code tab), CLI also works | Everyone already has Claude Desktop. |
 | Model | Team's Claude subscription (Opus/Sonnet chosen by user) | No per-use API billing. |
-| Azure DevOps access | **Microsoft remote Azure DevOps MCP server** (`https://mcp.dev.azure.com/<org>`) | Each user's own Entra sign-in through Claude (company-registered app), user permissions enforced by Azure DevOps; no PATs, no plugin-held credentials. |
+| Azure DevOps access | **Microsoft Azure DevOps MCP server** (`@azure-devops/mcp`) | Each user's own Microsoft sign-in per session; reads and commits code via MCP; no PATs, no git sign-in, no plugin-held credentials. |
 | Packaging | **Claude Code plugin** `ipayout` in a private marketplace repo (this repo, hosted in Azure Repos) | One install; one version for the whole team; updates by `git push`. |
 | Safety | Claude Code **hooks** (Node.js, no extra packages) + read-only **Reviewer subagent** | Blocks secrets, force pushes, merges, network calls. |
-| Local git | git + Git Credential Manager (ships with Git for Windows / macOS Homebrew git) | `git push` to Azure Repos uses the same Microsoft sign-in. |
+| Local git | git, local only (scratch copy for diffs) | No remote, no git sign-in: code is read and committed through the Azure DevOps MCP. |
 | Demo target | `examples/payout-service` — Python 3.11+ FastAPI + pytest | Small payout API so tickets can be demoed end to end. |
 
 Requirements on each machine: Claude Desktop (signed in to a Claude Pro/Max/Team/Enterprise seat),
@@ -134,7 +134,7 @@ after merge. Tags: `repo:<name>` (routing), `claude-active`, `needs-info`, `in-r
 | Payout code | Files under paths matching `payout`, `ledger`, `settlement`, `fee` are flagged; PR body marks them "payout-critical — needs 2 human approvals". |
 | Wrong board / wrong account | `/ipayout:setup` shows identity + org + project before any run; `/ticket` refuses to run if project ≠ configured project. |
 | Two developers, same ticket | Claim rule: assignee + `claude-active` checked before work; only pick unassigned tickets. |
-| Credentials | No tokens stored by the plugin. Browser sign-in via Microsoft (MSAL) cached by the MCP server, or a PAT kept in the OS credential store; git uses Git Credential Manager. |
+| Credentials | None stored by the plugin. Each user's Microsoft sign-in lives only in the MCP server process for the session. No PATs, no git credentials. |
 
 ---
 

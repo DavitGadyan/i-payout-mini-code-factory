@@ -19,23 +19,29 @@ Report only what tools returned.
    author, tag `needs-info` (`wit_work_item_write` update, keep other tags), `run_update to: blocked`, stop.
 3. **Repository** → `run_update repo:{name} to: planning`. From the `repo:` tag; it must be one of the session's
    repositories (else AskUserQuestion with those, then add the tag). Read its `CLAUDE.md`, `README.md`,
-   `.ipayout.json` and the relevant code with `ado` `repo_file` (read-only). Empty repo → `initializeRepo: true`.
+   `.ipayout.json` and the relevant code with `ado` `repo_file` (read-only). Empty repo (no default branch) → stop:
+   "ask a project admin to initialize the repository with a README".
 4. **Plan** → `run_update plan:{summary, acceptanceCriteria, clarifications, changes (exact files, one folder),
-   checks [{name, run, cwd}], risks, initializeRepo?} to: awaiting_plan_approval`.
+   checks [{name, run, cwd}], risks} to: awaiting_plan_approval`. Only create/update text files — deleting or
+   renaming files and binaries cannot be delivered through the MCP (say so in the plan if the ticket needs it).
    Launch **ipayout:critic** (stage plan) → `critique_record`. Show plan + critic points → AskUserQuestion
    Approve / Change / Cancel → `factory` `run_approve gate: plan` (Claude Code asks to confirm).
 5. **Start in Azure DevOps** (the answers are recorded automatically and prove the user's write access):
-   - empty repo → `factory` `repo_initialize`;
    - `ado` `repo_create_branch` (branchName = `plannedBranch`, source = default branch);
    - `ado` `wit_work_item_write` update: State = first **InProgress**-category state of the type (from
      `get_type`), add tag `claude-active`, AssignedTo = session user email.
    Either fails → show the Azure DevOps error (usually a missing permission), `run_update to: blocked`, stop.
-6. **Build** — `factory` `workspace_prepare` → edit **only under `editHere`**, only planned files.
+6. **Build** — `factory` `workspace_prepare` → `ado` `repo_file` list_directory (recursive, version = planned
+   branch, versionType Branch) → `ado` `repo_file` get_content for every listed file (same version; skip binaries)
+   — the plugin writes each file into the workspace — → `factory` `workspace_ready` (skipped = binaries).
+   Then edit **only under `editHere`**, only planned files.
 7. **Checks** — `run_checks` until `allPassed: true` (show commands, exit codes).
 8. **Code review** — **ipayout:reviewer** → `review_record` (fix loop within the limit; `blocked` → stop).
 9. **Final critique and approval** — `git_commit`; **ipayout:critic** (stage delivery) → `critique_record`;
    AskUserQuestion "Push and open a draft PR?" → `run_approve gate: delivery`.
-10. **Deliver** — `git_push` (adds the change record). Then `ado` `repo_pull_request_write` create:
+10. **Deliver** — `factory` `delivery_files` (adds the change record; returns every changed file) → `ado`
+    `repo_file_write` for each file (action as given, branchName = planned branch, commitMessage as given, content
+    exactly as given) → `factory` `delivery_verify` (repeat for any pending). Then `ado` `repo_pull_request_write` create:
     `isDraft: true`, source = run branch, target = default branch, title `#<id> <title>`, `workItems: "<id>"`,
     description (ticket, changes, checks with exit codes, review, critic points, risks, run id).
     Reviewers = `.ipayout.json` `reviewers` + ticket author: `ado` `repo_pull_request_write` update_reviewers

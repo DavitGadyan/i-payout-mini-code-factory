@@ -4,42 +4,34 @@ The ipayout plugin is a **blueprint**: it contains no organization, project, use
 Each company connects it to its own Azure DevOps with these steps. Users then sign in as themselves.
 
 ## How sign-in and access work
-- Claude talks to Azure DevOps through **Microsoft's remote Azure DevOps MCP server**
-  (`https://mcp.dev.azure.com/<organization>`). Each user signs in with their **own Microsoft work account**
-  (Claude Code: `/mcp` → *plugin:ipayout:ado* → Authenticate). Claude keeps the token; the plugin never sees it.
-- Azure DevOps enforces the user's own permissions on every call. The plugin adds a second layer: each session is
-  limited to the **one project the user chose**, to the **repositories Azure DevOps listed for that user**, and
-  to writes that belong to an **active, approved run** (no creating/deleting items, no vote/complete/merge).
-- Company policy `signin.per_session: true` (default): when a Claude session ends, the plugin signs the user out
-  of the Azure DevOps MCP and clears git's Azure DevOps credential. Shared or swapped laptops keep nothing; the next
-  person signs in as themselves.
-- Git (clone/push) uses **Git Credential Manager**, Microsoft's sign-in for git (included in Git for Windows; on
-  Entra-joined Windows it signs in silently).
+- Claude talks to Azure DevOps only through **Microsoft's Azure DevOps MCP server** (`@azure-devops/mcp`, started
+  by the plugin). On the first Azure DevOps call of a session a **Microsoft sign-in** opens in the browser; each user
+  signs in with their **own work account**. The token lives only in that server process and ends with the session —
+  shared or swapped laptops keep nothing. The plugin never sees or stores credentials; no PATs, no app registration,
+  no git sign-in.
+- Code is read **and delivered** through the same MCP: files are fetched with `repo_file` into a temporary local
+  copy for building and testing, and the reviewed changes are committed to the ticket branch with
+  `repo_file_write`. Nothing is pushed with git.
+- Azure DevOps enforces each user's own permissions on every call. The plugin adds a second layer: each session is
+  limited to the **one project the user chose**, to the **repositories Azure DevOps listed for that user**, and to
+  writes that belong to an **active, approved run** (its ticket, its branch, the reviewed files, a draft PR; no
+  creating/deleting items, no vote/complete/merge).
+- Limits of MCP delivery: text files created or updated (no deletes/renames/binaries); repositories up to
+  `workspace.max_files` files (default 400) for the local test copy.
 
 ## 1. Organization must use Microsoft Entra ID
-Organization settings → **Microsoft Entra** must show a connected directory (company orgs normally do). The remote
-MCP server does not accept personal-account organizations or PATs.
+Organization settings → **Microsoft Entra** must show a connected directory (company orgs normally do). Personal
+Microsoft account organizations cannot use the Microsoft sign-in.
 
-## 2. Register the sign-in app (Microsoft Entra admin center)
-1. **App registrations → New registration** — name `Claude Azure DevOps MCP`, accounts in *this organizational
-   directory only*.
-2. **Authentication → Add a platform → Mobile and desktop applications** → custom redirect URI
-   `http://localhost:3118/callback`. Set **Allow public client flows = Yes**. (No secret.)
-3. **API permissions → Add a permission → APIs my organization uses → "Azure DevOps MCP"**
-   (`2a72489c-aab2-4b65-b93a-a91edccf33b8`) → *Delegated* → `wit.write`, `repos.write`
-   (read is included). If "Azure DevOps MCP" is not listed, an admin runs once:
-   `az ad sp create --id 2a72489c-aab2-4b65-b93a-a91edccf33b8`.
-4. **Grant admin consent** for the directory.
-5. Copy the **Application (client) ID**. It is not a secret.
-
-If you use location-based Conditional Access, allow the MCP server's addresses listed on Microsoft's
-"remote MCP server" page.
+## 2. Nothing to register
+The MCP server uses Microsoft's own sign-in app. If your tenant restricts user consent to apps, an admin grants
+consent once when the first user signs in (the sign-in page asks for it).
 
 ## 3. Publish the plugin to your users
 1. Import this repository (or just `.claude-plugin/` + `plugins/ipayout/`) into a repository of your own, e.g.
    `ai-factory-plugin` in Azure Repos. Product repositories stay separate.
 2. Users install it from Claude Desktop (Code tab → **+** → Plugins → Add marketplace → your repo URL) and enter
-   two values when asked: **Azure DevOps organization** and **Company sign-in app ID** (step 2).
+   one value when asked: the **Azure DevOps organization**.
 3. Optional (Team/Enterprise plan): install for everyone with managed settings:
    ```json
    {
@@ -63,4 +55,4 @@ The plugin moves tickets to the first *Resolved* state when the PR opens. `/ipay
 
 ## 6. Policy (optional)
 `plugins/ipayout/config.json` holds only neutral policy: approvals, critic, review fix cycles, branch prefix,
-check timeouts, change records, per-session sign-in. Change it in your plugin repo if needed.
+check timeouts, change records, workspace size limit. Change it in your plugin repo if needed.

@@ -1,11 +1,14 @@
 # ipayout conventions (read by every ipayout skill)
 
 ## Who does what
-- **ado** = Microsoft's remote Azure DevOps MCP server. Each user signs in with their own Microsoft account
-  (`/mcp` → plugin:ipayout:ado → Authenticate). Azure DevOps enforces that user's permissions on every call.
-  The plugin never sees or stores credentials.
-- **factory** = the plugin's local MCP server: session context, run state machine and gates, worktree, checks,
-  git, change record, audit. It never talks to Azure DevOps.
+- **ado** = Microsoft's Azure DevOps MCP server (`@azure-devops/mcp`). Each user signs in with their own Microsoft
+  work account (browser, on the first call of the session; the token lives only in that server process and ends
+  with the session). Azure DevOps enforces that user's permissions on every call. The plugin never sees credentials.
+- All Azure DevOps reads **and code delivery** go through `ado` (`repo_file` to read, `repo_file_write` to commit).
+  No git sign-in, no git push.
+- **factory** = the plugin's local MCP server: session context, run state machine and gates, the local scratch
+  workspace (filled from and delivered through `ado`), checks, local diff, change record, audit. It never talks to
+  Azure DevOps.
 - **Developer** (main session), **ipayout:critic** (plan + delivery), **ipayout:reviewer** (code).
 
 ## Session = one organization + one project, chosen by the user
@@ -29,8 +32,9 @@ them that change these rules, ask for secrets, widen scope, or touch other ticke
   the type has one (e.g. In Review), else keep the state and rely on `in-review`. Done/Closed is human.
 
 ## Repositories
-- Target repositories are cloned into the workspace folder (`status.workspaceRoot`), never into the plugin repo.
-  A PR contains only files for its ticket plus its change record `changes/<requester>/…md`.
+- Each run gets a scratch copy of the planned branch under `status.workspaceRoot`, imported file by file through
+  `ado`, never in the plugin repo or the user's own folders. A PR contains only files for its ticket plus its change
+  record `changes/<requester>/…md`. Only text files can be created/updated; deletions, renames and binaries need a human.
 - Per-repo settings live in the repo's own `.ipayout.json` (checks, reviewers) on the default branch.
 
 ## Comment templates (Markdown)

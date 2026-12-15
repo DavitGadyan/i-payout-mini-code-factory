@@ -1,7 +1,7 @@
 {
   "name": "ipayout",
-  "version": "4.0.0",
-  "description": "AI Software Factory blueprint for Claude: one Azure Boards ticket to a tested, independently reviewed draft PR in Azure Repos. Uses Microsoft's remote Azure DevOps MCP with each user's own Microsoft sign-in; no credentials or company data in the plugin.",
+  "version": "5.0.0",
+  "description": "AI Software Factory blueprint for Claude: one Azure Boards ticket to a tested, independently reviewed draft PR in Azure Repos \u2014 everything through Microsoft's Azure DevOps MCP with each user's own Microsoft sign-in; no credentials, git sign-in or company data in the plugin.",
   "author": {
     "name": "David Gadyan"
   },
@@ -16,12 +16,6 @@
       "type": "string",
       "title": "Azure DevOps organization",
       "description": "Your company's organization name (the part after dev.azure.com/). Ask your admin.",
-      "required": true
-    },
-    "entra_client_id": {
-      "type": "string",
-      "title": "Company sign-in app ID",
-      "description": "Application (client) ID of your company's Microsoft Entra app for the Azure DevOps MCP server. Your admin gives you this (see docs/COMPANY_SETUP.md). It is not a secret.",
       "required": true
     }
   },

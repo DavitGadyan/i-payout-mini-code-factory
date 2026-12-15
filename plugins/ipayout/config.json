@@ -41,6 +41,10 @@
     "enabled": true
   },
   "signin": {
-    "per_session": true
+    "per_session": true,
+    "_note": "The Azure DevOps sign-in lives only in the MCP server process and ends with the Claude session."
+  },
+  "workspace": {
+    "max_files": 400
   }
 }

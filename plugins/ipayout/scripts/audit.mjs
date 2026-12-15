@@ -8,6 +8,7 @@ import { loadSettings } from "./lib/settings.mjs";
 import { RunStore, TERMINAL, redact } from "./lib/runs.mjs";
 import { readSession, validateContext, writeSession } from "./lib/session.mjs";
 import { capture } from "./lib/evidence.mjs";
+import { importFile } from "./lib/git.mjs";
 
 const cut = (v, n = 600) => { const s = typeof v === "string" ? v : JSON.stringify(v ?? ""); return s.length > n ? `${s.slice(0, n)}…` : s; };
 
@@ -31,7 +32,13 @@ export function handlePostToolUse(data, settings = loadSettings()) {
 
   if (tool.startsWith("mcp__plugin_ipayout_ado__")) {
     for (const run of active) {
-      const what = capture(run, tool, input, data.tool_response);
+      let what = capture(run, tool, input, data.tool_response);
+      if (what && typeof what === "object" && what.importFile) {
+        // file fetched through the ado MCP during the import → write it into the run's scratch workspace
+        try { importFile(run.workspace.worktree, what.importFile.path, what.importFile.content); }
+        catch (e) { what = { what: `import of ${what.importFile.path} refused: ${e.message}` }; }
+        what = what.what;
+      }
       if (what) {
         store.save(run);
         store.audit(run.id, { actor: "azure-devops", event: "evidence", tool, what });

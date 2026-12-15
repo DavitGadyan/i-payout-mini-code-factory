@@ -9,10 +9,10 @@ different component, **Open** = not in this version.
 |---|---|---|
 | VS Code extension UI | Claude Code plugin — runs in Claude Desktop (Code tab), the Claude Code VS Code extension and the CLI. Skills = commands, chat = natural language, permission prompts = approvals | Adapted |
 | Local Python agent runtime + LangGraph | `factory` MCP server (`scripts/factory-mcp.mjs`, Node, zero deps) owns the state machine, checkpoints, gates and audit; Claude Code is the agent loop | Adapted |
-| MCP client + Azure DevOps MCP | Claude Code is the MCP client of **Microsoft's remote Azure DevOps MCP server** (per-user Entra OAuth, user permissions enforced by Azure DevOps) + the local `factory` MCP (workflow, git, no credentials) | Done |
+| MCP client + Azure DevOps MCP | Claude Code is the MCP client of **Microsoft's Azure DevOps MCP server** (`@azure-devops/mcp`, per-user Microsoft sign-in, user permissions enforced by Azure DevOps) for boards, repos, code reading **and code delivery** (`repo_file_write`); local `factory` MCP for workflow gates (no credentials, no git remote) | Done |
 | LLM provider configurable | Users' Claude seats; model chosen in Claude; reviewer `model` set in `agents/reviewer.md` | Done |
 | SQLite state | JSON checkpoints (atomic write) + JSONL audit in `~/.ipayout/runs` | Adapted |
-| Identity: Entra ID | Each user's own Entra sign-in through Claude's MCP OAuth with the company's registered app; per-session sign-out by default; no plugin-held credentials | Done |
+| Identity: Entra ID | Each user's own Microsoft sign-in in the MCP server process (ends with the session); no app registration, no PAT, no plugin-held credentials | Done |
 
 ## Agents (spec §7)
 | Role | Where | Status |
@@ -23,7 +23,7 @@ different component, **Open** = not in this version.
 | 7.4 Development | isolated worktree + `ticket/<id>-<slug>` branch; edits gated to approved states | Done |
 | 7.5 Independent reviewer | `agents/reviewer.md`: read-only, no shell, own evidence via `git_diff` + recorded checks; JSON decision `approved/changes_requested/needs_human_review`, severities, file/line, AC coverage | Done |
 | 7.6 Fix/re-review loop, limit 2 | `review_record` counts cycles, `config.review.max_fix_cycles` (2); over limit → `blocked`, no PR | Done |
-| 7.7 Delivery | `git_push` only after approved review + delivery approval, verified with `ls-remote`; draft PR linked via `workItems`; review state from process | Done (push tested locally; PR live) |
+| 7.7 Delivery | `delivery_files` only after approved review + critic + delivery approval; each file committed with `ado repo_file_write`, verified against the reviewed content hash (`delivery_verify`); draft PR linked via `workItems`; review state from process | Done (tested with recorded responses; live run pending) |
 
 ## Workflow (spec §8–9)
 | Spec | Plugin | Status |
@@ -44,8 +44,8 @@ different component, **Open** = not in this version.
 ## Security (spec §11)
 | # | Plugin | Status |
 |---|---|---|
-| 1–3 own identity, ADO permissions, no shared/hard-coded token | per-user Microsoft sign-in via the remote MCP; plugin contains no org/project/user/credential (test `blueprint: no company-specific values`) | Done |
-| 4 tokens only in OS store | MCP tokens held by Claude Code (OS keychain), git by Git Credential Manager; both cleared at session end by default; the plugin stores none | Done |
+| 1–3 own identity, ADO permissions, no shared/hard-coded token | per-user Microsoft sign-in via the MCP; plugin contains no org/project/user/credential (test `blueprint: no company-specific values`) | Done |
+| 4 tokens only in OS store | Token only in the MCP server's memory for the session; no git credentials at all (delivery via MCP); the plugin stores none | Done |
 | 5 never log secrets | `redact()` on all audit lines | Done |
 | 6–8 workspace roots, isolated branches, no shared working tree | worktree per run under the workspace root; user checkout untouched | Done |
 | 9 constrain commands | allowlisted checks, guard for network/credential/destructive commands | Done |
@@ -98,6 +98,6 @@ different component, **Open** = not in this version.
 |---|---|
 | Azure DevOps | every `ado` call runs as the signed-in user; projects/repos listed are only those the user can see |
 | Session scope | `/ipayout:start` → user picks one project; hooks refuse other projects and repositories not listed for the user |
-| Write scope | `ado` writes only for an active, approved run: its ticket, its planned branch, a **draft** PR of its pushed branch, reviewers, comments. No create/delete/vote/complete/merge |
+| Write scope | `ado` writes only for an active, approved run: its ticket, its planned branch, exactly the reviewed files (`repo_file_write`, content hash checked), a **draft** PR, reviewers, comments. No create/delete/vote/complete/merge |
 | Proof before code | branch creation + ticket update must succeed in Azure DevOps (recorded from the real responses) before the worktree exists |
 | Truthful reporting | ticket/branch/PR results come only from recorded Azure DevOps responses |

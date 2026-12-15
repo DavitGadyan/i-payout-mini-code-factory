@@ -12,6 +12,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. Run `/ipayout:start` step
   WARN when no **Resolved**-category state ("ask an admin to run /ipayout:admin").
 - **Write access** — say plainly that permissions are enforced by Azure DevOps on every action, and that a run
   proves them before any code is written (branch creation + ticket update must succeed).
-- **Workspace** — `status.workspaceRoot` (target repositories are cloned there, never into the plugin folder).
+- **Workspace** — `status.workspaceRoot`: a temporary local copy per ticket is filled from Azure Repos through the
+  MCP and delivered back through the MCP (no git sign-in, nothing pushed by git).
 
 Finish with one table `| Check | Result | How to fix |` and **Ready** / **Not ready**.

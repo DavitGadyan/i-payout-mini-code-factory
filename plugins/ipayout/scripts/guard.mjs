@@ -61,7 +61,7 @@ export function checkContent(text) {
 
 // ---------- Azure DevOps (Microsoft remote MCP) gates: strict, session-scoped, default deny for writes ----------
 const ADO_READ_WITHOUT_SESSION = ["core_list_orgs", "core_list_projects", "core_list_project_teams", "repo_repository"];
-const ADO_WRITE = /_write$|^repo_create_branch$|^work_.*_write$|^pipelines_run|^wiki_upsert/;
+const ADO_WRITE = /_write$|_upload$|^repo_create_branch$|^work_.*_write$|^pipelines_run|^wiki_upsert/;
 const strip = (r) => String(r || "").replace(/^refs\/heads\//, "");
 
 /** Returns a block reason or null for a call to the `ado` MCP server. */
@@ -109,6 +109,12 @@ export function checkAdoGate(tool, input, session, runs) {
       }
       return "only creating a draft pull request and adding reviewers are allowed — publishing, voting, completing and merging are human-only";
     }
+    case "repo_file_write": {
+      const run = mine.find((r) => r.plannedBranch === strip(input.branchName));
+      if (!run || run.state !== "pushing_branch") return "files are committed only during delivery of an approved, reviewed run (factory delivery_files first)";
+      if (!run.delivery?.files?.some((f) => f.path === input.path)) return `"${input.path}" is not in the reviewed delivery list`;
+      return null;
+    }
     case "repo_pull_request_thread_write": {
       const ok = mine.some((r) => Number(r.evidence?.pr?.id) === Number(input.pullRequestId) || Number(r.prId) === Number(input.pullRequestId));
       return ok ? null : "comments only on pull requests of runs in this session";
@@ -143,7 +149,7 @@ export function checkGates({ tool, input, cwd, session = null }, store, policy) 
     for (const run of store.list({ active: true })) {
       const ws = run.workspace;
       if (!ws) continue;
-      const touches = [ws.worktree, ws.mainPath].some((p) => (cwd && resolve(cwd).startsWith(p)) || cmd.includes(p));
+      const touches = [ws.worktree, ws.mainPath].filter(Boolean).some((p) => (cwd && resolve(cwd).startsWith(p)) || cmd.includes(p));
       if (!touches) continue;
       if (GIT_WRITE.test(cmd)) return "git changes for a run go through the factory tools (git_commit, git_push), not the shell";
       const inWorktree = (cwd && resolve(cwd).startsWith(ws.worktree)) || cmd.includes(ws.worktree);

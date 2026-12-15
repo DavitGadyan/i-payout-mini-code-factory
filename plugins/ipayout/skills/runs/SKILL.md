@@ -16,8 +16,8 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. `factory` `session_get` (
   remove it and post "🤖 run cancelled".
 - `<run id> resume` → `run_get`, then continue the `/ipayout:ticket` procedure from the step that matches
   the state. Before any remote action, check it was not already done (avoid duplicates):
-  - `blocked` after a push failure → fix the cause, `run_update` `to: awaiting_delivery_approval`, `git_push`
-    (it skips the push if the remote already has the commit).
+  - `pushing_branch` (delivery interrupted) → `delivery_files` returns only the files not yet committed; write
+    them with `ado` `repo_file_write`, then `delivery_verify`.
   - `creating_pull_request` → first `ado` `repo_pull_request` list for the run branch; if a PR exists, do not
     create another (its id is recorded when you read it back with the create call's result).
   - `updating_work_item` → re-read the work item; only apply the updates that are missing.

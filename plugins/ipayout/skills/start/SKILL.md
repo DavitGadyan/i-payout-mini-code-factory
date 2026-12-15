@@ -7,12 +7,12 @@ description: Start an ipayout session - sign in to Azure DevOps through the ado 
 
 Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`.
 
-1. **Prerequisites** — `factory` `status`: git and Node present (else tell the user what to install).
-   `gitCredentialManager` missing → WARN "Git Credential Manager signs git in with your Microsoft account
-   (included in Git for Windows; macOS: install from github.com/git-ecosystem/git-credential-manager)".
-2. **Sign in** — call `ado` `core_list_projects`. If the ado tools are missing or answer that authentication is
-   needed: tell the user "Type `/mcp`, choose **plugin:ipayout:ado → Authenticate**, sign in with your work
-   account in the browser, then say *continue*." and stop. (The sign-in is Microsoft's; the plugin never sees it.)
+1. **Prerequisites** — `factory` `status`: Node and git present (else tell the user what to install). If
+   `organization` is not set: "Plugins → ipayout → Configure → Azure DevOps organization", stop.
+2. **Sign in** — tell the user: "A Microsoft sign-in window may open — sign in with your work account." Then call
+   `ado` `core_list_projects`. The first `ado` call opens Microsoft's sign-in in the browser (the plugin never sees
+   it); it lasts for this session only. If the ado tools are missing: "Plugins → ipayout must be enabled and Node.js
+   installed; restart Claude." Errors about personal accounts → the organization must use Microsoft Entra ID.
 3. **Project** — the projects returned are exactly the ones this user may see. One → confirm it; several →
    AskUserQuestion (up to 4, most recent first; "Other" lets them type a name from the list). Never offer a
    project that was not returned.

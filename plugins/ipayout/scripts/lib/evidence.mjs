@@ -1,6 +1,29 @@
+import { createHash } from "node:crypto";
 // Evidence from REAL Azure DevOps MCP responses. The PostToolUse hook passes each successful `ado` write call
 // here; the result is stored in the run, and the factory's gates and reports use only this — never the agent's
 // own claims about what it did.
+
+/** Microsoft's MCP wraps repository/ticket content in "untrusted content" markers; return the inner text. */
+export function unwrap(text) {
+  const m = String(text).match(/^<<(\w+)>>[^\n]*<<\1>>\n([\s\S]*?)\n?<<\/\1>>\s*$/);
+  return m ? m[2] : String(text);
+}
+
+/** All text blocks of an MCP tool response, unwrapped. */
+export function responseTexts(resp) {
+  const out = [];
+  const visit = (v) => {
+    if (v == null) return;
+    if (typeof v === "string") { out.push(unwrap(v)); return; }
+    if (Array.isArray(v)) { v.forEach(visit); return; }
+    if (typeof v === "object") {
+      if (v.type === "text" && typeof v.text === "string") { out.push(unwrap(v.text)); return; }
+      if (Array.isArray(v.content)) v.content.forEach(visit);
+    }
+  };
+  visit(resp);
+  return out;
+}
 
 /** All JSON objects found in an MCP tool response (content blocks with JSON text, or plain objects). */
 export function responseObjects(resp) {
@@ -8,13 +31,13 @@ export function responseObjects(resp) {
   const visit = (v) => {
     if (v == null) return;
     if (typeof v === "string") {
-      const t = v.trim();
+      const t = unwrap(v).trim();
       if (t.startsWith("{") || t.startsWith("[")) { try { visit(JSON.parse(t)); } catch { /* not JSON */ } }
       return;
     }
     if (Array.isArray(v)) { v.forEach(visit); return; }
     if (typeof v === "object") {
-      if (v.type === "text" && typeof v.text === "string") { visit(v.text); return; }
+      if (v.type === "text" && typeof v.text === "string") { visit(unwrap(v.text)); return; }
       if (Array.isArray(v.content)) { v.content.forEach(visit); if (Object.keys(v).length === 1) return; }
       out.push(v);
     }
@@ -28,6 +51,7 @@ const isError = (resp) => {
   return /"isError"\s*:\s*true/.test(s) || /^"?(Error|error)[: ]/.test(s.replace(/^\[?\{?"?type"?:"?text"?,"?text"?:"?/, ""));
 };
 const now = () => new Date().toISOString();
+const hashText = (t) => createHash("sha256").update(String(t)).digest("hex").slice(0, 16);
 const strip = (r) => String(r || "").replace(/^refs\/heads\//, "");
 const fieldOf = (o, name) => o?.fields?.[name] ?? null;
 
@@ -62,6 +86,26 @@ export function capture(run, toolName, input = {}, response) {
   if (name === "wit_work_item_comment_write" && Number(input.workItemId) === Number(run.workItemId)) {
     ev.workItem.push({ at: now(), ok: !failed, comment: true, stage: run.state });
     return `ticket #${run.workItemId} comment ${failed ? "FAILED" : "added"}`;
+  }
+
+  if (name === "repo_file" && run.state === "preparing_workspace" && strip(input.version) === run.plannedBranch) {
+    if (input.action === "list_directory") {
+      const list = objs.find((o) => Array.isArray(o.items));
+      if (!list || failed) return null;
+      const files = list.items.filter((i) => !i.isFolder && i.gitObjectType !== 2).map((i) => i.path);
+      ev.tree = { files: [...new Set([...(ev.tree?.files || []), ...files])], commitId: list.items[0]?.commitId || ev.tree?.commitId || null, at: now() };
+      return `listed ${files.length} files of ${run.plannedBranch}`;
+    }
+    if (input.action === "get_content" && !failed) {
+      const text = responseTexts(response).join("");
+      return { importFile: { path: input.path, content: text }, what: `imported ${input.path}` };
+    }
+  }
+
+  if (name === "repo_file_write" && run.state === "pushing_branch" && strip(input.branchName) === run.plannedBranch) {
+    ev.filesWritten ||= {};
+    ev.filesWritten[input.path] = { ok: !failed, at: now(), sha: hashText(input.content || "") };
+    return `${input.path} ${failed ? "write FAILED" : "committed to " + run.plannedBranch}`;
   }
 
   if (name === "repo_pull_request_write") {

@@ -2,9 +2,9 @@
 // i-payout "factory" MCP server (stdio, zero dependencies). LOCAL ONLY: it never talks to Azure DevOps and holds
 // no credentials. Azure Boards/Repos are used through Microsoft's remote Azure DevOps MCP server (`ado`), signed in
 // per user by Claude. The factory owns the session context, the run state machine with its gates, the isolated
-// worktree, allowlisted checks, diff, commit, push (git + the user's own git sign-in), the change record and audit.
+// local scratch workspace (filled and delivered through the ado MCP), allowlisted checks, diff, change record, audit.
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { loadSettings, publicSettings } from "./lib/settings.mjs";
@@ -60,7 +60,7 @@ function report(run) {
     `Delivery critique: ${run.critique?.delivery ? `${run.critique.delivery.verdict} (${run.critique.delivery.points.length} points)` : "not run"}`,
     `Delivery approved: ${run.approvals.delivery ? `yes (${run.approvals.delivery.by})` : "no"}`,
     `Commit: ${run.commit?.sha || "-"}   Change record: ${run.ledger || "not written"}`,
-    `Push: ${run.push ? (run.push.ok ? `ok (${run.push.sha})` : `FAILED: ${run.push.error}`) : "not done"}`,
+    `Delivered to Azure Repos: ${run.push?.ok ? `${run.push.files} file(s) on ${run.push.branch}` : run.delivery ? `in progress (${Object.values(ev.filesWritten || {}).filter((w) => w.ok).length}/${run.delivery.files.length})` : "not done"}`,
     `PR: ${ev.pr?.id ? `!${ev.pr.id} ${ev.pr.isDraft ? "(draft)" : "(NOT draft)"} ${ev.pr.url}` : ev.pr ? `FAILED: ${ev.pr.error}` : "not created"}`,
     `Reviewers requested: ${(ev.reviewers || []).length ? ev.reviewers.map((r) => (r.ok ? "ok" : "FAILED")).join(", ") : "none recorded"}`,
     `Ticket updates (from Azure DevOps responses): ${tickets.length ? tickets.map((t) => (t.ok ? `${t.state} [${t.tags || ""}]` : "FAILED")).join(" → ") : "none"}`,
@@ -71,7 +71,7 @@ function report(run) {
 
 const TOOLS = {
   status: {
-    description: "Show this session's context (organization, project, user, repositories — chosen with /ipayout:start), the neutral team policy, prerequisites (git, Node, Git Credential Manager) and active runs. Read-only. Call this first.",
+    description: "Show this session's context (organization, project, user, repositories — chosen with /ipayout:start), the neutral team policy, prerequisites (Node, git for local diffs) and active runs. Read-only. Call this first.",
     schema: {},
     run() {
       const v = (cmd, args) => { const r = G.sh(cmd, args, { timeout: 15_000 }); return r.code === 0 ? (r.out.split("\n")[0] || "ok") : null; };
@@ -79,7 +79,7 @@ const TOOLS = {
         organization: settings.org || "not set — plugin option 'Azure DevOps organization'",
         session: session || "none — run /ipayout:start",
         policy: publicSettings(settings).policy,
-        prerequisites: { node: process.version, git: v("git", ["--version"]), gitCredentialManager: v("git", ["credential-manager", "--version"]) },
+        prerequisites: { node: process.version, git: v("git", ["--version"]) },
         workspaceRoot: settings.workspaceRoot,
         activeRuns: store.list({ active: true }).map((r) => ({ id: r.id, workItemId: r.workItemId, project: `${r.org}/${r.project}`, state: r.state })),
       };
@@ -227,43 +227,52 @@ const TOOLS = {
     },
   },
 
-  repo_initialize: {
-    description: "First commit (README) for an EMPTY repository of this session, so a branch and PR can target it. Uses git and the user's own git sign-in. Only when the approved plan says initializeRepo.",
-    schema: { runId: { type: "string" }, readme: { type: "string" }, required: ["runId", "readme"] },
-    run(a) {
-      const run = store.get(a.runId);
-      needRunInSession(run);
-      need(run.approvals.plan && run.plan?.initializeRepo, "the approved plan must include initializing the repository (plan.initializeRepo)");
-      const repo = sessionRepo(run.repo?.name);
-      need(!repo.defaultBranch, `repository ${repo.name} is not empty`);
-      const r = G.initializeRepo({ settings, remoteUrl: repo.remoteUrl, readme: a.readme, author: session.user });
-      repo.defaultBranch = r.branch;
-      run.repo.defaultBranch = r.branch;
-      store.save(run);
-      store.audit(run.id, { actor: "factory", event: "repo_initialized", repo: repo.name, commit: r.commit });
-      return r;
-    },
-  },
-
   workspace_prepare: {
-    description: "Start the build: requires (from real Azure DevOps responses) that the planned branch was created and the ticket was moved to in progress; then clones the repository into the workspace (never the plugin repo) and creates the isolated worktree on that branch. Idempotent.",
+    description: "Start the build (MCP-only): requires (from real Azure DevOps responses) that the planned branch was created and the ticket was moved to in progress; then creates an empty local scratch folder for the run. Next: ado repo_file list_directory (recursive, version = planned branch) and ado repo_file get_content for every file — each response is written into the folder automatically — then workspace_ready.",
     schema: { runId: { type: "string" }, required: ["runId"] },
     run(a) {
       const run = store.get(a.runId);
       needRunInSession(run);
-      need(run.state === "preparing_workspace" || (run.workspace && !TERMINAL.includes(run.state)), "the workspace is prepared after plan approval (state preparing_workspace)");
+      need(run.state === "preparing_workspace", "the workspace is prepared after plan approval (state preparing_workspace)");
       const repo = sessionRepo(run.repo?.name);
       const ev = run.evidence || {};
-      if (run.kind === "ticket") {
-        need(ev.branch?.ok, `branch ${run.plannedBranch} has not been created in Azure Repos yet — create it with the ado tool (this also proves you may push to ${repo.name})`);
-        need(ticketUpdatedDuring(run, ["preparing_workspace"]), `ticket #${run.workItemId} has not been moved to in progress yet — update it with the ado tool first`);
-      }
-      const ws = G.prepareWorkspace({ settings, run, repo: repo.name, remoteUrl: repo.remoteUrl, defaultBranch: repo.defaultBranch, branch: run.plannedBranch });
+      need(ev.branch?.ok || run.kind === "pr_fix", `branch ${run.plannedBranch} has not been created in Azure Repos yet — create it with the ado tool (this also proves you may change ${repo.name})`);
+      if (run.kind === "ticket") need(ticketUpdatedDuring(run, ["preparing_workspace"]), `ticket #${run.workItemId} has not been moved to in progress yet — update it with the ado tool first`);
+      const ws = G.createScratch({ settings, run, repo: repo.name, branch: run.plannedBranch });
       run.workspace = ws;
       store.save(run);
-      store.audit(run.id, { actor: "factory", event: "workspace_prepared", worktree: ws.worktree, branch: ws.branch, reused: ws.reused });
-      if (run.state === "preparing_workspace") store.transition(run, "implementing", { actor: "factory", reason: "worktree ready", force: true });
-      return { state: store.get(run.id).state, ...ws, editHere: ws.worktree };
+      store.audit(run.id, { actor: "factory", event: "workspace_created", worktree: ws.worktree, reused: ws.reused });
+      return {
+        state: run.state, editHere: ws.worktree,
+        next: [
+          `ado repo_file list_directory: repositoryId ${repo.name}, path "/", recursive true, recursionDepth 10, version ${run.plannedBranch}, versionType Branch (repeat for deeper folders if needed)`,
+          `ado repo_file get_content for each listed file (version ${run.plannedBranch}, versionType Branch) — the plugin writes each one into the folder; skip binaries (images, archives)`,
+          "factory workspace_ready",
+        ],
+      };
+    },
+  },
+
+  workspace_ready: {
+    description: "Finish the import: checks that every listed file (except skipped binaries) was fetched, records the baseline, and moves the run to implementing. Edit only inside editHere afterwards.",
+    schema: { runId: { type: "string" }, skipped: { type: "array", items: { type: "string" }, description: "binary files you did not fetch" }, required: ["runId"] },
+    run(a) {
+      const run = store.get(a.runId);
+      needRunInSession(run);
+      need(run.state === "preparing_workspace" && run.workspace, "workspace_ready comes after workspace_prepare");
+      const tree = run.evidence?.tree;
+      need(tree, "no file list recorded yet — call ado repo_file list_directory on the planned branch first");
+      const max = policy.workspace?.max_files || 400;
+      need(tree.files.length <= max, `the repository has ${tree.files.length} files; the MCP-only workspace allows ${max} (policy workspace.max_files)`);
+      const skipped = new Set(a.skipped || []);
+      const missing = tree.files.filter((f) => !skipped.has(f) && !existsSync(join(run.workspace.worktree, `.${f}`)));
+      need(!missing.length, `not imported yet (${missing.length}): ${missing.slice(0, 15).join(", ")}${missing.length > 15 ? " …" : ""}`);
+      run.workspace.baseRef = G.commitAll(run.workspace.worktree, `baseline ${run.plannedBranch} @ ${tree.commitId || "?"}`, session.user, { allowEmpty: true });
+      run.workspace.skipped = [...skipped];
+      store.save(run);
+      store.audit(run.id, { actor: "factory", event: "workspace_ready", files: tree.files.length, skipped: skipped.size, baseRef: run.workspace.baseRef });
+      store.transition(run, "implementing", { actor: "factory", reason: "workspace imported", force: true });
+      return { state: "implementing", editHere: run.workspace.worktree, files: tree.files.length, skipped: [...skipped] };
     },
   },
 
@@ -294,7 +303,8 @@ const TOOLS = {
     run(a) {
       const run = store.get(a.runId);
       need(run.workspace, "no workspace yet");
-      return { base: `${run.workspace.remote}/${run.workspace.base}`, files: G.changedFiles(run), diff: G.diff(run, { stat: !!a.stat }) };
+      need(run.workspace.baseRef, "workspace not ready yet");
+      return { base: run.workspace.baseRef, files: G.changedFiles(run), diff: G.diff(run, { stat: !!a.stat }) };
     },
   },
 
@@ -322,19 +332,16 @@ const TOOLS = {
   },
 
   git_commit: {
-    description: "Commit all worktree changes on the task branch (message gets AB#<work item>). Only on the run's branch.",
+    description: "Snapshot the workspace changes locally (message gets AB#<work item>; used as the commit message when delivering). Nothing leaves the computer.",
     schema: { runId: { type: "string" }, message: { type: "string" }, required: ["runId", "message"] },
     run(a) {
       const run = store.get(a.runId);
       need(run.workspace, "no workspace yet");
       need(["implementing", "running_checks", "reviewing", "changes_requested", "awaiting_delivery_approval"].includes(run.state), `cannot commit in state ${run.state}`);
       const ws = run.workspace;
-      need(G.currentBranch(ws.worktree) === ws.branch, `worktree is not on ${ws.branch}`);
-      G.mustGit(["add", "-A"], { cwd: ws.worktree });
       if (!G.git(["status", "--porcelain"], { cwd: ws.worktree }).out) return { committed: false, reason: "nothing to commit", sha: run.commit?.sha };
       const msg = a.message.includes(`AB#${run.workItemId}`) ? a.message : `${a.message}\n\nAB#${run.workItemId}`;
-      G.mustGit(["commit", "-m", msg], { cwd: ws.worktree });
-      const sha = G.mustGit(["rev-parse", "HEAD"], { cwd: ws.worktree });
+      const sha = G.commitAll(ws.worktree, msg, session?.user);
       run.commit = { sha, message: msg, at: new Date().toISOString() };
       store.save(run);
       store.audit(run.id, { actor: "factory", event: "commit", sha });
@@ -342,52 +349,62 @@ const TOOLS = {
     },
   },
 
-  git_push: {
-    description: "Push the task branch to Azure Repos with the user's own git sign-in. Only after an approved review, the delivery critique and the user's delivery approval, with everything committed and unchanged since review. Commits the change record first. Verifies the remote has the commit.",
+  delivery_files: {
+    description: "After the user's delivery approval: write the change record, then return every changed file (path, action create|update, content) to commit to the planned branch with ado repo_file_write — one call per file, using the commitMessage given. Deleted and binary files are not supported by the MCP and stop delivery.",
     schema: { runId: { type: "string" }, required: ["runId"] },
     run(a) {
       const run = store.get(a.runId);
       needRunInSession(run);
       const ws = run.workspace;
-      need(run.state === "awaiting_delivery_approval", `push needs state awaiting_delivery_approval (is ${run.state})`);
+      need(run.state === "awaiting_delivery_approval" || run.state === "pushing_branch", `delivery needs state awaiting_delivery_approval (is ${run.state})`);
       need(run.review.decision === "approved", "review is not approved");
       need(run.approvals.delivery || !policy.approvals.delivery, "the user has not approved delivery");
-      need(!G.git(["status", "--porcelain"], { cwd: ws.worktree }).out, "uncommitted changes — call git_commit first");
-      need(hashDiff(run) === run.review.reviewedDiff, "code changed after review — run checks and review again");
-      if (policy.ledger?.enabled !== false) {
-        run.ledgerDate = run.ledgerDate || new Date().toISOString();
-        const rel = writeLedger(run, LEDGER_DIR, G.changedFiles(run));
-        if (G.git(["status", "--porcelain"], { cwd: ws.worktree }).out) {
-          G.mustGit(["add", "--", rel], { cwd: ws.worktree });
-          G.mustGit(["commit", "-m", `Record change request #${run.workItemId}\n\nAB#${run.workItemId}`], { cwd: ws.worktree });
+      if (run.state === "awaiting_delivery_approval") {
+        need(hashDiff(run) === run.review.reviewedDiff, "code changed after review — run checks and review again");
+        if (policy.ledger?.enabled !== false) {
+          run.ledgerDate = run.ledgerDate || new Date().toISOString();
+          run.ledger = writeLedger(run, LEDGER_DIR, G.changedFiles(run).filter((f) => !f.startsWith(`${LEDGER_DIR}/`)));
         }
-        run.ledger = rel;
+        const list = G.changes(run);
+        const bad = list.filter((c) => c.status !== "A" && c.status !== "M");
+        need(!bad.length, `the MCP can only create or update files; these need a human: ${bad.map((c) => `${c.status} ${c.path}`).join(", ")}`);
+        const files = list.map((c) => {
+          const buf = readFileSync(join(ws.worktree, c.path));
+          need(!G.isProbablyBinary(buf), `binary file cannot be delivered through the MCP: ${c.path}`);
+          return { path: `/${c.path}`, action: c.status === "A" ? "create" : "update", content: buf.toString("utf8") };
+        });
+        need(files.length, "nothing to deliver");
+        const subject = (run.commit?.message || `#${run.workItemId} ${run.title}`).split("\n")[0];
+        run.delivery = { files: files.map((f) => ({ path: f.path, action: f.action, sha: createHash("sha256").update(f.content).digest("hex").slice(0, 16) })), commitMessage: `${subject} (AB#${run.workItemId})`, at: new Date().toISOString() };
         store.save(run);
-        store.audit(run.id, { actor: "factory", event: "ledger_recorded", file: rel });
+        store.audit(run.id, { actor: "factory", event: "delivery_prepared", files: files.length, ledger: run.ledger });
+        store.transition(run, "pushing_branch", { actor: "factory", reason: "delivery approved", force: true });
+        return { branch: run.plannedBranch, commitMessage: run.delivery.commitMessage, files, next: "ado repo_file_write for each file (branchName = branch), then factory delivery_verify" };
       }
-      const head = G.mustGit(["rev-parse", "HEAD"], { cwd: ws.worktree });
-      need(head !== G.mustGit(["rev-parse", `${ws.remote}/${ws.base}`], { cwd: ws.worktree }), "no commits to push");
-      store.transition(run, "pushing_branch", { actor: "factory", reason: "delivery approved", force: true });
-      const remoteSha = () => (G.git(["ls-remote", ws.remote, `refs/heads/${ws.branch}`], { cwd: ws.worktree, timeout: 120_000 }).out.split(/\s+/)[0] || "");
-      let pushed = remoteSha() === head;
-      let error = null;
-      if (!pushed) {
-        const r = G.git(["push", ws.remote, `HEAD:refs/heads/${ws.branch}`], { cwd: ws.worktree, timeout: 300_000 });
-        pushed = r.code === 0 && remoteSha() === head;
-        if (!pushed) error = (r.err || r.out || "remote does not show the commit").slice(-800);
-      }
-      const fresh = store.get(run.id);
-      fresh.push = { ok: pushed, sha: head, branch: ws.branch, error, at: new Date().toISOString() };
-      store.save(fresh);
-      store.audit(run.id, { actor: "factory", event: "push", ok: pushed, sha: head, error });
-      if (!pushed) {
-        store.transition(fresh, "blocked", { actor: "factory", reason: `push failed: ${error}` });
-        return { pushed: false, error, hint: "git could not sign in or you lack permission. Sign in to git (Git Credential Manager opens Microsoft sign-in), then resume with /ipayout:runs." };
-      }
-      store.transition(fresh, fresh.kind === "ticket" ? "creating_pull_request" : "updating_work_item", { actor: "factory", reason: "push verified", force: true });
+      const pending = run.delivery.files.filter((f) => !run.evidence?.filesWritten?.[f.path]?.ok);
+      const contents = pending.map((f) => ({ ...f, content: readFileSync(join(ws.worktree, f.path.slice(1)), "utf8") }));
+      return { branch: run.plannedBranch, commitMessage: run.delivery.commitMessage, files: contents, next: "write the pending files, then delivery_verify" };
+    },
+  },
+
+  delivery_verify: {
+    description: "Check (from the real Azure DevOps responses) that every delivered file was committed to the planned branch with the exact reviewed content; then the run moves on to opening the draft PR.",
+    schema: { runId: { type: "string" }, required: ["runId"] },
+    run(a) {
+      const run = store.get(a.runId);
+      needRunInSession(run);
+      need(run.state === "pushing_branch" && run.delivery, "delivery_verify comes after delivery_files");
+      const written = run.evidence?.filesWritten || {};
+      const pending = run.delivery.files.filter((f) => !written[f.path]?.ok || written[f.path].sha !== f.sha).map((f) => f.path);
+      if (pending.length) return { delivered: false, pending, hint: "commit these with ado repo_file_write (exact content from delivery_files)" };
+      run.push = { ok: true, files: run.delivery.files.length, branch: run.plannedBranch, at: new Date().toISOString() };
+      store.save(run);
+      store.audit(run.id, { actor: "factory", event: "delivered", files: run.delivery.files.length });
+      store.transition(run, run.kind === "ticket" ? "creating_pull_request" : "updating_work_item", { actor: "factory", reason: "all files committed in Azure Repos", force: true });
+      const repo = sessionRepo(run.repo?.name);
       return {
-        pushed: true, sha: head, state: store.get(run.id).state,
-        next: fresh.kind === "ticket" ? `ado repo_pull_request_write create: sourceRefName refs/heads/${ws.branch}, targetRefName refs/heads/${ws.base}, isDraft true, workItems "${run.workItemId}"` : "reply on the PR threads",
+        delivered: true, state: store.get(run.id).state,
+        next: run.kind === "ticket" ? `ado repo_pull_request_write create: repositoryId ${repo.name}, sourceRefName refs/heads/${run.plannedBranch}, targetRefName ${repo.defaultBranch}, isDraft true, workItems "${run.workItemId}"` : "reply on the PR threads",
       };
     },
   },
