@@ -67,7 +67,9 @@ async function interactive({ tenant, loginHint, timeoutMs }) {
         client_id: CLIENT_ID, response_type: "code", redirect_uri: redirect, scope: SCOPE, state,
         code_challenge: challenge, code_challenge_method: "S256", ...(loginHint ? { login_hint: loginHint } : {}),
       });
-      openBrowser(`https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize?${q}`);
+      const url = `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize?${q}`;
+      process.stderr.write(`ipayout: sign in to Azure DevOps in your browser. If no tab opened, open:\n${url}\n`);
+      openBrowser(url);
     });
     setTimeout(() => { server.close(); reject(new Error("sign-in timed out — the browser window was not completed")); }, timeoutMs).unref();
   });
