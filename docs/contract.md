@@ -1,0 +1,2 @@
+i-payout AI pipeline automation
+We are looking to build an automation pipeline that will take a ticket from our Azure Boards and identify the code changes needed, identify the repository, and generate a pull request with the code changes deduced from the Azure Boards Ticket. We would like to create workflows on claude so that they can achieve this via the Claude code desktop app. It should be intelligent enough to determine if more information is needed and request that from the user who created the ticket. We label each ticket with the appropriate repository name.

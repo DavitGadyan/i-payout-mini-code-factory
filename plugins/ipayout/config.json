@@ -1,0 +1,7 @@
+{
+  "_comment": "Team settings. The admin edits this file ONCE before publishing the plugin to the team. Users only enter their email.",
+  "ado_org": "davidgadyan92",
+  "ado_project": "shield.ai",
+  "in_progress_state": "Doing",
+  "work_item_types": ["Issue", "User Story", "Product Backlog Item", "Bug", "Task"]
+}

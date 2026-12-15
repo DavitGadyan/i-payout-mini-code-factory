@@ -1,0 +1,41 @@
+{
+  "name": "ipayout",
+  "version": "1.0.0",
+  "description": "i-payout Ticket-to-PR: reads Azure Boards tickets, asks the author when information is missing, writes and reviews the change, and opens a draft PR in Azure Repos.",
+  "author": {
+    "name": "David Gadyan"
+  },
+  "keywords": [
+    "azure-devops",
+    "azure-boards",
+    "azure-repos",
+    "ticket-to-pr"
+  ],
+  "userConfig": {
+    "user_email": {
+      "type": "string",
+      "title": "Your Azure DevOps sign-in email",
+      "description": "The email you use to sign in to Azure DevOps. Tickets you start are assigned to it.",
+      "required": true
+    },
+    "auth": {
+      "type": "string",
+      "title": "Sign-in method",
+      "description": "browser = Microsoft work/school sign-in window (recommended). pat = Personal Access Token below (required when your organization uses personal @gmail/@outlook accounts). azcli = reuse 'az login'.",
+      "options": [
+        "browser",
+        "azcli",
+        "pat"
+      ],
+      "default": "browser"
+    },
+    "pat": {
+      "type": "string",
+      "title": "Personal Access Token (only if sign-in method = pat)",
+      "description": "Leave empty when you use browser sign-in. Scopes: Work Items Read & Write, Code Read & Write, Project and Team Read.",
+      "sensitive": true,
+      "default": ""
+    }
+  },
+  "license": "LicenseRef-Proprietary"
+}

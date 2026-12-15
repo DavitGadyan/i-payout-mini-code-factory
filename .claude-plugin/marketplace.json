@@ -1,0 +1,12 @@
+{
+  "name": "ipayout-tools",
+  "owner": { "name": "David Gadyan" },
+  "description": "i-payout internal Claude Code plugins",
+  "plugins": [
+    {
+      "name": "ipayout",
+      "source": "./plugins/ipayout",
+      "description": "Azure Boards ticket -> reviewed draft PR in Azure Repos (/ado-check, /board, /ticket, /pr-fix)"
+    }
+  ]
+}

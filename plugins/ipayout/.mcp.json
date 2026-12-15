@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ado": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/ado-mcp.mjs"],
+      "env": {
+        "IPAYOUT_ADO_AUTH": "${user_config.auth}",
+        "IPAYOUT_ADO_PAT": "${user_config.pat}",
+        "IPAYOUT_USER_EMAIL": "${user_config.user_email}"
+      }
+    }
+  }
+}
