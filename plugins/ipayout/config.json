@@ -1,9 +1,14 @@
 {
-  "_comment": "Team policy. The admin edits this file once before publishing. Users only enter their email (and may override org/project in the plugin options).",
+  "_comment": "Team policy. The admin edits this once before publishing. allowed_repos: [] = every repo the user can push to; otherwise only these names. ledger: change-request record committed with each PR, grouped by requester.",
   "ado_org": "davidgadyan92",
   "ado_project": "shield.ai",
   "eligible": {
-    "work_item_types": ["Issue", "User Story", "Product Backlog Item", "Bug"],
+    "work_item_types": [
+      "Issue",
+      "User Story",
+      "Product Backlog Item",
+      "Bug"
+    ],
     "state_category": "Proposed",
     "require_repo_tag": true
   },
@@ -18,10 +23,20 @@
     "plan": true,
     "delivery": true
   },
-  "protected_branches": ["main", "master", "develop", "release"],
+  "protected_branches": [
+    "main",
+    "master",
+    "develop",
+    "release"
+  ],
   "branch_prefix": "ticket/",
   "checks": {
     "timeout_seconds": 900,
     "output_chars": 6000
+  },
+  "allowed_repos": [],
+  "ledger": {
+    "enabled": true,
+    "dir": "changes"
   }
 }

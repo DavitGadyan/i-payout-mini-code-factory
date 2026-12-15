@@ -15,7 +15,8 @@ Show a one-line stage marker as you go: `[2/8 Plan] …`. Report only what tools
   silently). None → say so and stop.
 - `wit_work_item` `get` (`expand: all`) + `list_comments`. Stop if Done/Closed/Removed, if assigned to
   someone else, or tagged `claude-active` by someone else.
-- `factory` `run_start` (workItemId, title). `resumed: true` → tell the user and continue from its state
+- `factory` `run_start` (workItemId, title, `requestedBy` = CreatedBy `{name, email}`, `requestedAt` =
+  CreatedDate, `url` = ticket web link). The requester is recorded in the change ledger. `resumed: true` → tell the user and continue from its state
   (see `/ipayout:runs` resume rules).
 - Show: ORG / PROJECT / #id / title / type / state / acceptance criteria (verbatim) / author.
 
@@ -25,7 +26,9 @@ Check the Definition of Ready (CONVENTIONS). Not ready → write 1–5 specific 
 `needs-info`. `run_update to: blocked, reason: "needs info"`. Stop.
 
 ## 3. Repository → `run_update repo:{name,id,remoteUrl,defaultBranch} to: planning`
-From the `repo:` tag → `repo_repository` `get`. No tag or not found → `repo_repository` `list`, ask the user
+From the `repo:` tag → `repo_repository` `get`. Then `factory` `access_check`: the repo must show
+`canDeliver: true` (read, contribute, create branch, pull request, allowed by policy) and work items `write`;
+otherwise tell the user exactly which permission is missing, `run_update to: blocked`, stop. No tag or not found → `repo_repository` `list`, ask the user
 to pick, offer to add the tag. Read the repo's `CLAUDE.md`/`README.md` and relevant code (read-only; via
 `repo_file` or the local clone if present).
 
@@ -63,4 +66,6 @@ It returns JSON. Record it with `factory` `review_record` exactly as returned.
   checks with exit codes, review decision + findings, risks, run id). `run_update pr:{id,url} to: updating_work_item`.
 - Ticket: review state (CONVENTIONS mapping), tags `-claude-active +in-review`, PR comment. Record each
   result with `run_update workItemUpdate`, then `run_update to: completed`.
+- `git_push` also commits the change record `changes/<requester>/<date>-wi<id>.md` (who asked, criteria,
+  plan, files, checks, review, approvals) — it ships in the PR, so the team tracks every request in git.
 - Finish with `run_get` and show its `report` (truthful: failures are listed as failures).

@@ -7,12 +7,18 @@ import { createInterface } from "node:readline";
 import { loadSettings, publicSettings } from "./lib/settings.mjs";
 import { RunError, RunStore, TERMINAL } from "./lib/runs.mjs";
 import * as G from "./lib/git.mjs";
+import { accessCheck, isAzureDevOpsUrl } from "./lib/ado.mjs";
+import { readLedgerDir, writeLedger } from "./lib/ledger.mjs";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 
 const settings = loadSettings();
 const store = new RunStore(settings.dataDir);
 const policy = settings.config;
 
-const hashDiff = (run) => createHash("sha256").update(G.diff(run)).digest("hex").slice(0, 16);
+const LEDGER_DIR = policy.ledger?.dir || "changes";
+// The ledger file is written after review, so it is not part of the reviewed code.
+const hashDiff = (run) => createHash("sha256").update(G.diff(run, { exclude: [LEDGER_DIR] })).digest("hex").slice(0, 16);
 const need = (cond, msg) => { if (!cond) throw new RunError(msg); };
 
 function report(run) {
@@ -26,6 +32,8 @@ function report(run) {
     `Review: ${run.review.decision || "not run"} after ${run.review.cycles} fix cycle(s)`,
     `Delivery approved: ${run.approvals.delivery ? "yes" : "no"}`,
     `Commit: ${run.commit?.sha || "-"}`,
+    `Change record: ${run.ledger || "not written"}`,
+    `Access verified: ${run.access ? `${run.access.identity?.account || run.access.identity?.name} on ${run.access.repo} (${run.access.checkedAt})` : "n/a"}`,
     `Push: ${run.push ? (run.push.ok ? `ok (${run.push.sha})` : `FAILED: ${run.push.error}`) : "not done"}`,
     `PR: ${run.pr ? run.pr.url : "not created"}`,
     `Work item updates: ${run.workItemUpdates.length ? run.workItemUpdates.map((u) => `${u.action} ${u.ok ? "ok" : `FAILED: ${u.detail}`}`).join("; ") : "none"}`,
@@ -61,11 +69,52 @@ const TOOLS = {
     },
   },
 
+  access_check: {
+    description: "Verify what the signed-in user can access: identity (and whether it matches the configured email), projects, and for the configured project the work-item read/write permission and, per repository, read / contribute / create branch / pull request permissions plus the admin allowlist. Read-only.",
+    schema: {},
+    async run() {
+      return await accessCheck(settings);
+    },
+  },
+
+  ledger_list: {
+    description: "List recorded change requests (the ledger files committed with each PR, grouped by requester) found in the workspace checkouts and run worktrees. Filter by requester (name/email part), repository or work item.",
+    schema: { requester: { type: "string" }, repo: { type: "string" }, workItemId: { type: "number" } },
+    run(a) {
+      const root = settings.workspaceRoot;
+      const dirs = [root];
+      for (const d of existsSync(root) ? readdirSync(root, { withFileTypes: true }) : []) if (d.isDirectory() && existsSync(join(root, d.name, ".git"))) dirs.push(join(root, d.name));
+      const wt = join(root, ".ipayout", "worktrees");
+      if (existsSync(wt)) for (const d of readdirSync(wt)) dirs.push(join(wt, d));
+      const byRun = new Map();
+      for (const dir of dirs) for (const e of readLedgerDir(dir, LEDGER_DIR)) {
+        const prev = byRun.get(e.runId);
+        if (!prev || (e.recordedAt || "") > (prev.recordedAt || "")) byRun.set(e.runId, { ...e, checkout: dir });
+      }
+      const q = (v) => String(v || "").toLowerCase();
+      return [...byRun.values()]
+        .filter((e) => !a.requester || q(e.requestedBy?.email).includes(q(a.requester)) || q(e.requestedBy?.name).includes(q(a.requester)))
+        .filter((e) => !a.repo || q(e.repository) === q(a.repo))
+        .filter((e) => !a.workItemId || e.workItemId === a.workItemId)
+        .sort((x, y) => (y.requestedAt || "").localeCompare(x.requestedAt || ""));
+    },
+  },
+
   run_start: {
     description: "Start (or resume) a run for one work item. Returns the existing active run for the same work item instead of creating a duplicate.",
-    schema: { workItemId: { type: "number" }, title: { type: "string" }, kind: { type: "string", enum: ["ticket", "pr_fix"] }, prId: { type: "number" }, required: ["workItemId", "title"] },
+    schema: {
+      workItemId: { type: "number" }, title: { type: "string" }, kind: { type: "string", enum: ["ticket", "pr_fix"] }, prId: { type: "number" },
+      requestedBy: { type: "object", description: "ticket author (or PR reviewer for pr_fix): {name, email}" },
+      requestedAt: { type: "string", description: "ticket created date (ISO)" }, url: { type: "string", description: "ticket web URL" },
+      required: ["workItemId", "title", "requestedBy"],
+    },
     run(a) {
-      return store.start({ workItemId: a.workItemId, title: a.title, kind: a.kind || "ticket", prId: a.prId, org: settings.org, project: settings.project, user: settings.email });
+      const out = store.start({ workItemId: a.workItemId, title: a.title, kind: a.kind || "ticket", prId: a.prId, org: settings.org, project: settings.project, user: settings.email });
+      if (!out.resumed) {
+        out.run.request = { requestedBy: a.requestedBy, requestedAt: a.requestedAt || null, url: a.url || null };
+        store.save(out.run);
+      }
+      return out;
     },
   },
 
@@ -118,9 +167,22 @@ const TOOLS = {
   workspace_prepare: {
     description: "Create the isolated worktree and task branch for the run (clones the repo into the workspace if missing). Never touches the user's own checkout. Idempotent.",
     schema: { runId: { type: "string" }, repo: { type: "string" }, remoteUrl: { type: "string" }, defaultBranch: { type: "string" }, branch: { type: "string" }, required: ["runId", "repo", "remoteUrl", "defaultBranch"] },
-    run(a) {
+    async run(a) {
       const run = store.get(a.runId);
       need(run.state === "preparing_workspace" || (run.workspace && run.state !== "completed"), "workspace is prepared after plan approval (state preparing_workspace)");
+      const allow = (policy.allowed_repos || []).map((x) => x.toLowerCase());
+      need(!allow.length || allow.includes(a.repo.toLowerCase()), `repository ${a.repo} is not in the admin allowlist (config.json allowed_repos)`);
+      if (isAzureDevOpsUrl(a.remoteUrl)) {
+        const access = await accessCheck(settings);
+        const repo = access.repos.find((r) => r.name.toLowerCase() === a.repo.toLowerCase());
+        need(repo, `you have no access to repository ${a.repo} in ${settings.project}`);
+        const missing = ["read", "contribute", "createBranch", "pullRequest"].filter((k) => !repo[k]);
+        need(!missing.length, `missing permissions on ${a.repo}: ${missing.join(", ")}. Ask the project admin`);
+        need(access.workItems?.write, `you cannot edit work items in ${settings.project}`);
+        run.access = { identity: access.identity, repo: a.repo, permissions: { read: true, contribute: true, createBranch: true, pullRequest: true }, workItemsWrite: true, checkedAt: access.checkedAt };
+        store.save(run);
+        store.audit(run.id, { actor: "factory", event: "access_verified", identity: access.identity.account, repo: a.repo });
+      }
       const ws = G.prepareWorkspace({ settings, run, repo: a.repo, remoteUrl: a.remoteUrl, defaultBranch: a.defaultBranch, branch: a.branch });
       run.workspace = ws;
       store.save(run);
@@ -216,6 +278,16 @@ const TOOLS = {
       need(run.review.decision === "approved", "review is not approved");
       need(run.approvals.delivery || !policy.approvals.delivery, "the user has not approved delivery");
       need(!G.git(["status", "--porcelain"], { cwd: ws.worktree }).out, "uncommitted changes — call git_commit first");
+      if (policy.ledger?.enabled !== false) {
+        const rel = writeLedger(run, LEDGER_DIR, G.changedFiles(run));
+        if (G.git(["status", "--porcelain"], { cwd: ws.worktree }).out) {
+          G.mustGit(["add", "--", rel], { cwd: ws.worktree });
+          G.mustGit(["commit", "-m", `Record change request #${run.workItemId}\n\nAB#${run.workItemId}`], { cwd: ws.worktree });
+        }
+        run.ledger = rel;
+        store.save(run);
+        store.audit(run.id, { actor: "factory", event: "ledger_recorded", file: rel });
+      }
       need(hashDiff(run) === run.review.reviewedDiff, "code changed after review — run checks and review again");
       const head = G.mustGit(["rev-parse", "HEAD"], { cwd: ws.worktree });
       need(head !== G.mustGit(["rev-parse", `${ws.remote}/${ws.base}`], { cwd: ws.worktree }), "no commits to push");

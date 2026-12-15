@@ -35,15 +35,16 @@ const { loadConfig } = await import("../scripts/lib/settings.mjs");
 const store = new RunStore(join(tmp, "data"));
 const policy = loadConfig();
 const call = (name, args) => TOOLS[name].run(args);
+const acall = async (name, args) => TOOLS[name].run(args);
 const gate = (tool, input, cwd) => checkGates({ tool, input, cwd }, store, policy);
 const PLAN = { summary: "bump to v2", acceptanceCriteria: ["app shows v2"], changes: ["app.txt"], checks: [] };
 const REPO = { repo: "demo", remoteUrl: remote, defaultBranch: "refs/heads/main" };
 
-test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate -> push -> PR -> done", () => {
-  const { run } = call("run_start", { workItemId: 42, title: "Bump app to v2" });
+test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate -> push -> PR -> done", async () => {
+  const { run } = call("run_start", { workItemId: 42, title: "Bump app to v2", requestedBy: { name: "Ann PM", email: "ann@example.com" }, requestedAt: "2026-12-14T10:00:00Z", url: "https://dev.azure.com/o/p/_workitems/edit/42" });
   const id = run.id;
   assert.equal(run.state, "analyzing_requirements");
-  assert.equal(call("run_start", { workItemId: 42, title: "x" }).resumed, true, "no duplicate run");
+  assert.equal(call("run_start", { workItemId: 42, title: "x", requestedBy: {} }).resumed, true, "no duplicate run");
 
   assert.throws(() => call("run_update", { runId: id, to: "implementing" }), /cannot go/);
   call("run_update", { runId: id, to: "discovering_repository" });
@@ -51,11 +52,11 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
   call("run_update", { runId: id, plan: PLAN, to: "awaiting_plan_approval" });
 
   // AT-05: no workspace before plan approval; approval dialog is forced
-  assert.throws(() => call("workspace_prepare", { runId: id, ...REPO }), /after plan approval/);
+  await assert.rejects(acall("workspace_prepare", { runId: id, ...REPO }), /after plan approval/);
   assert.ok(gate("mcp__plugin_ipayout_factory__run_approve", { runId: id, gate: "plan", summary: "ok" }).ask);
   call("run_approve", { runId: id, gate: "plan", summary: "user said yes" });
 
-  const ws = call("workspace_prepare", { runId: id, ...REPO });
+  const ws = await acall("workspace_prepare", { runId: id, ...REPO });
   assert.equal(ws.state, "implementing");
   assert.ok(existsSync(ws.worktree));
   // AT-06: user's uncommitted change untouched
@@ -91,6 +92,15 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
   assert.equal(p.pushed, true);
   assert.equal(sh(["rev-parse", ws.branch], remote), p.sha, "remote really has the commit");
   assert.match(sh(["log", "-1", "--format=%B", ws.branch], remote), /AB#42/);
+  // change-request ledger committed with the PR, grouped by requester
+  const ledgerFile = sh(["ls-tree", "-r", "--name-only", ws.branch, "changes/"], remote);
+  assert.equal(ledgerFile, "changes/ann/2026-12-14-wi42.md");
+  const ledgerText = sh(["show", `${ws.branch}:${ledgerFile}`], remote);
+  assert.match(ledgerText, /Requested by \| Ann PM <ann@example.com>/);
+  assert.match(ledgerText, /Review \| approved after 1 fix cycle/);
+  const listed = call("ledger_list", { requester: "ann" });
+  assert.equal(listed.length, 1);
+  assert.deepEqual(listed[0].filesChanged.sort(), ["NOTES.md", "app.txt"]);
 
   // PR gate open only for this branch in creating_pull_request
   assert.equal(gate("mcp__plugin_ipayout_ado__repo_pull_request_write", { action: "create", isDraft: true, sourceRefName: `refs/heads/${ws.branch}` }), null);
@@ -108,14 +118,14 @@ test("full run: plan gate -> worktree -> checks -> review loop -> delivery gate 
   assert.equal(readFileSync(join(tmp, "ws", "demo", "app.txt"), "utf8"), "user's unsaved work\n");
 });
 
-test("AT-10: review limit reached -> blocked, no delivery", () => {
-  const { run } = call("run_start", { workItemId: 43, title: "Limit test" });
+test("AT-10: review limit reached -> blocked, no delivery", async () => {
+  const { run } = call("run_start", { workItemId: 43, title: "Limit test", requestedBy: { name: "Bob", email: "bob@example.com" } });
   const id = run.id;
   call("run_update", { runId: id, to: "discovering_repository" });
   call("run_update", { runId: id, repo: { name: "demo" }, to: "planning" });
   call("run_update", { runId: id, plan: { ...PLAN, checks: [{ name: "always", run: "true" }] }, to: "awaiting_plan_approval" });
   call("run_approve", { runId: id, gate: "plan", summary: "ok" });
-  call("workspace_prepare", { runId: id, ...REPO });
+  await acall("workspace_prepare", { runId: id, ...REPO });
   for (let i = 1; i <= 3; i++) {
     call("run_checks", { runId: id, names: ["always"] });
     const out = call("review_record", { runId: id, decision: "changes_requested", summary: `round ${i}` });

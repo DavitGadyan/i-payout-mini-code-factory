@@ -1,6 +1,6 @@
 # Compliance — AI Software Factory specification v0.1 vs ipayout plugin v2.0.0
 
-Source: `docs/ai_software_factory_specification.md`. Status: **Done** = implemented and tested,
+Source: `docs/ai_software_factory_specification.md` (+ client requests: per-user access verification, change tracking by requester). Status: **Done** = implemented and tested,
 **Done (live)** = implemented, verified only against real Azure DevOps, **Adapted** = same requirement met with a
 different component, **Open** = not in this version.
 
@@ -58,7 +58,7 @@ different component, **Open** = not in this version.
 ## Acceptance tests (spec §14.2)
 | AT | Verified by | Status |
 |---|---|---|
-| 01 Authentication | `/ipayout:setup` with a work account | Open — needs the Entra account (INSTALL Step 0) |
+| 01 Authentication + access only to allowed projects/repos | `access_check` (identity, project, work-item and per-repo git permissions, admin allowlist) in `/ipayout:setup` and enforced in `workspace_prepare`; `tests/access.test.mjs` | Done (mocked) / live open |
 | 02 Ticket retrieval | live run | Open (live) |
 | 03 Ambiguous ticket → ask | skill rule | Open (live) |
 | 04 Repository selection | skill rule | Open (live) |
@@ -78,3 +78,9 @@ different component, **Open** = not in this version.
 - A custom VS Code extension and a Python/LangGraph runtime (replaced as described above).
 - Container isolation for checks (worktree + timeouts + allowlist instead).
 - Retention policy for audit logs (files kept until deleted).
+
+## Client additions
+| Request | Plugin | Status |
+|---|---|---|
+| Verify what each user can access | `factory` `access_check`: identity vs configured email, visible projects, work item read/write, per repo read / contribute / create branch / pull request, `config.allowed_repos`. A run refuses to start work on a repo the user cannot deliver to. | Done (`tests/access.test.mjs`, factory test) |
+| Track every change request by requester | `git_push` commits `changes/<requester>/<date>-wi<id>.md` with the PR (requester, ticket, criteria, plan, files, checks, review, approvals, run id). `/ipayout:history` groups, filters, exports CSV/Markdown. One file per request → no merge conflicts. | Done (`tests/factory.test.mjs`) |

@@ -36,6 +36,7 @@ Demo: **[docs/DEMO.md](docs/DEMO.md)** · Specification: **[docs/SPECIFICATION.m
 | `/ipayout:ticket [id]` | Ticket → approved plan → tested, reviewed draft PR (or questions to the author). |
 | `/ipayout:pr-fix <pr id>` | Act on PR review comments. |
 | `/ipayout:runs` | Run history, audit trail, resume or cancel. |
+| `/ipayout:history` | Every delivered change request, grouped by requester; CSV/Markdown export. |
 
 ## Repository layout
 ```
@@ -48,15 +49,21 @@ plugins/ipayout/
   scripts/ado-mcp.mjs                  starts @azure-devops/mcp with browser / azcli / pat sign-in
   scripts/factory-mcp.mjs              run state machine, worktree, checks, diff, commit, push (zero deps)
   scripts/lib/{settings,runs,git}.mjs  shared code
+  scripts/lib/ado.mjs                  access verification (identity + permissions, read-only REST)
+  scripts/lib/ledger.mjs               change-request records committed as changes/<requester>/…
   scripts/guard.mjs                    PreToolUse: safety rules + workflow gates + approval dialogs
   scripts/audit.mjs                    PostToolUse: audit trail
-  skills/{setup,board,ticket,pr-fix,runs}/SKILL.md
+  skills/{setup,board,ticket,pr-fix,runs,history}/SKILL.md
   agents/reviewer.md                   independent read-only reviewer, 13 policies, JSON decision
   reference/CONVENTIONS.md             tags, state mapping, PR rules, Definition of Ready
   tests/                               node --test plugins/ipayout/tests/*.test.mjs
 examples/payout-service/               demo FastAPI payout API (pilot target)
 docs/                                  SPECIFICATION, SPEC_COMPLIANCE, INSTALL, DEMO, source documents
 ```
+
+## Change tracking
+Every delivered request is committed with its PR as `changes/<requester>/<date>-wi<id>.md`: who asked, when,
+acceptance criteria, plan, files, checks, review and approvals. `/ipayout:history` reports them.
 
 ## Ticket conventions
 - Tag every ticket with `repo:<exact Azure Repos name>`.

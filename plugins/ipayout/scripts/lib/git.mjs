@@ -138,10 +138,11 @@ export function runCheck(run, check, { timeoutSeconds, outputChars }) {
   };
 }
 
-export function diff(run, { stat = false } = {}) {
+export function diff(run, { stat = false, exclude = [] } = {}) {
   const ws = run.workspace;
   git(["add", "-A", "--intent-to-add"], { cwd: ws.worktree });
-  const args = ["diff", `${ws.remote}/${ws.base}`, ...(stat ? ["--stat"] : [])];
+  const spec = exclude.length ? ["--", ".", ...exclude.map((e) => `:(exclude)${e}`)] : [];
+  const args = ["diff", `${ws.remote}/${ws.base}`, ...(stat ? ["--stat"] : []), ...spec];
   return mustGit(args, { cwd: ws.worktree });
 }
 
