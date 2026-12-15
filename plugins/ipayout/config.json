@@ -1,7 +1,5 @@
 {
-  "_comment": "Team policy. The admin edits this once before publishing. workspace_root: where target repos are cloned (used when Claude is opened in the plugin repo). review_notify: reviewers added to every PR and @mentioned. allowed_repos: [] = any repo the user can push to. ledger: change record committed with each PR, by requester.",
-  "ado_org": "davidgadyan92",
-  "ado_project": "shield.ai",
+  "_comment": "Neutral team policy \u2014 no company data. Per-repo settings (checks, reviewers) live in each product repo's .ipayout.json. Organization and sign-in app come from the plugin options; project and repositories are chosen by each user per session.",
   "eligible": {
     "work_item_types": [
       "Issue",
@@ -34,16 +32,15 @@
     "timeout_seconds": 900,
     "output_chars": 6000
   },
-  "allowed_repos": [],
   "ledger": {
     "enabled": true,
     "dir": "changes"
   },
   "workspace_root": "~/ipayout-work/{org}",
-  "review_notify": [
-    "davidgadyan92@gmail.com"
-  ],
   "critic": {
     "enabled": true
+  },
+  "signin": {
+    "per_session": true
   }
 }

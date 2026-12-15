@@ -1,4 +1,4 @@
-// Effective settings = team policy (config.json) + per-user plugin options.
+// Effective settings = neutral team policy (config.json) + plugin options (organization). No credentials.
 // Plugin options that were never saved arrive empty or as a literal "${user_config.x}" — both mean "unset".
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -21,12 +21,8 @@ export function loadSettings(env = process.env) {
   const opt = (name) => clean(env[`IPAYOUT_${name}`]) || clean(env[`CLAUDE_PLUGIN_OPTION_${name}`]);
   return {
     config,
-    org: opt("ADO_ORG") || config.ado_org,
-    project: opt("ADO_PROJECT") || config.ado_project,
-    email: opt("USER_EMAIL"),
-    auth: (opt("AUTH") || "browser").toLowerCase(),
-    pat: opt("PAT"),
-    workspaceRoot: workspaceRoot(env, config, opt("ADO_ORG") || config.ado_org),
+    org: opt("ADO_ORG") || null,
+    workspaceRoot: workspaceRoot(env, config, opt("ADO_ORG") || "default"),
     dataDir: clean(env.IPAYOUT_DATA_DIR) || join(homedir(), ".ipayout"),
   };
 }
@@ -46,6 +42,6 @@ function workspaceRoot(env, config, org) {
 
 /** Settings with secrets removed — safe to show or log. */
 export function publicSettings(s) {
-  const { pat, config, ...rest } = s;
-  return { ...rest, pat: pat ? "set (hidden)" : "not set", policy: config };
+  const { config, ...rest } = s;
+  return { ...rest, policy: config };
 }

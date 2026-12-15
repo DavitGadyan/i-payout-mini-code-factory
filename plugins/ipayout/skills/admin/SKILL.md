@@ -1,18 +1,19 @@
 ---
 name: admin
-description: One-time admin setup for the board - add an "In Review" state between the in-progress state and Done (creates an inherited process when the project uses a system process like Basic), and check the reviewers and workspace settings. Needs a Project Collection Administrator sign-in.
+description: Admin guide for a company setting up ipayout - check the company sign-in app, add an "In Review" state between the in-progress state and Done, per-repository settings (.ipayout.json) and how the plugin is rolled out. Gives exact steps; it does not change the organization itself.
 ---
 
-# /ipayout:admin — board review state and team settings
+# /ipayout:admin — company setup checklist
 
-Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. All tools are `factory` tools.
+Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md` and `${CLAUDE_PLUGIN_ROOT}/../../docs/COMPANY_SETUP.md` (if present).
 
-1. `status` → show ORG, PROJECT, `policy.review_notify`, `policy.allowed_repos`, `workspaceRoot`.
-2. `work_item_get` on any ticket (or `board_query` top 1) → current states with categories. If a
-   **Resolved**-category state exists → "Review state already present: <name>", skip to 4.
-3. AskUserQuestion: "Add an 'In Review' state to <types> in <PROJECT>?" → Add (Recommended) / Not now.
-   Add → `process_add_review_state` (Claude Code asks to confirm). Show its `steps`. If `nextStep` is set, show
-   it as the one remaining click-path and offer to re-check afterwards.
-4. Reviewers: list `policy.review_notify`. They are added to every PR and @mentioned on the PR and the ticket
-   (draft PRs send no review emails, mentions do). To change them, edit `plugins/ipayout/config.json` →
-   `review_notify` and republish the plugin.
+1. `/ipayout:start` (proves the sign-in app and organization work).
+2. **Review state** — `ado` `wit_work_item` action `get_type` for each eligible type. If no **Resolved**-category
+   state: give the 4 clicks — Organization settings → Process → the project's process → "Create inherited
+   process" (if it is Basic/Agile/Scrum/CMMI) → work item type → States → **New state "In Review"**, category
+   **Resolved** → Process → Projects → change the project to the inherited process. Offer to re-check.
+3. **Repositories** — for each session repository, check `.ipayout.json` on the default branch (`ado` `repo_file`
+   action `get_content`). Missing → show the template: `{"checks":[{"name":"tests","run":"<test command>","cwd":"."}],
+   "reviewers":["<lead email>"]}` and say it is committed by the team (normal PR), not by Claude.
+4. **Roll-out** — explain: users install the plugin (or managed settings install it), enter the organization and
+   the sign-in app id once, and sign in themselves each session. No credentials are distributed.

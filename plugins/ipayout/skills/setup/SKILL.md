@@ -1,26 +1,17 @@
 ---
 name: setup
-description: Check that the ipayout plugin is ready - sign-in (one Microsoft device code), organization, project, the user's ticket and repository permissions, board states and workspace folder - and explain how to fix anything missing. Use on first use, after changing accounts, or when an Azure DevOps step fails.
+description: Check that ipayout is ready on this computer and for this user - prerequisites, Azure DevOps sign-in through the ado MCP server, the projects and repositories this user can access, board states - and explain how to fix anything missing.
 ---
 
-# /ipayout:setup — is everything ready?
+# /ipayout:setup — readiness check
 
-Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. All tools are `factory` tools. Run every check, then one
-table `| Check | Result | How to fix |` (PASS / WARN / FAIL) and **Ready** or **Not ready**.
+Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. Run `/ipayout:start` steps 1–6 first, then add:
 
-1. **Plugin** — `status`. Missing tool → FAIL "Install Node.js LTS from nodejs.org, restart Claude". ME empty →
-   FAIL "Plugins → ipayout → Configure → your Azure DevOps email". Git missing → FAIL (git-scm.com).
-2. **Sign-in** — `sign_in`. `signedIn: true` → PASS (stored in the OS keychain). Otherwise show:
-   "Paste code **<userCode>** (already copied) on the Microsoft page that opened (<uri>), choose ME." Then
-   `sign_in wait: true` until signed in. Errors: "personal account" → FAIL "the organization must use Microsoft
-   Entra ID (INSTALL.md admin step 0)".
-3. **Access** — `access_check`: identity (FAIL if `emailMatches: false`: "signed in as X — `sign_out`, then sign
-   in as ME"), project visible, work items read/write, table per repo
-   `read | contribute | create branch | pull request | allowed | can deliver | empty`.
-4. **Board** — `board_query` (top 50) → count open tickets, how many have `repo:` tags. `work_item_get` on one
-   ticket → its states with categories: WARN when no **Resolved**-category state ("run /ipayout:admin to add In
-   Review").
-5. **Workspace** — `status.workspaceRoot`: target repos are cloned there, never into the plugin repo.
-6. **Runs and history** — `run_list active: true`, `ledger_list` counts.
+- **Board** — `ado` `wit_query` (wiql: open items of the project, top 50): number of open tickets and how many
+  have a `repo:` tag. `ado` `wit_work_item` action `get_type` for one eligible type → its states and categories;
+  WARN when no **Resolved**-category state ("ask an admin to run /ipayout:admin").
+- **Write access** — say plainly that permissions are enforced by Azure DevOps on every action, and that a run
+  proves them before any code is written (branch creation + ticket update must succeed).
+- **Workspace** — `status.workspaceRoot` (target repositories are cloned there, never into the plugin folder).
 
-Ready → "Next: `/ipayout:board`, or say *implement the next ticket*."
+Finish with one table `| Check | Result | How to fix |` and **Ready** / **Not ready**.

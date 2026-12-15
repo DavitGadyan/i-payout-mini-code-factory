@@ -1,7 +1,7 @@
 {
   "name": "ipayout",
-  "version": "2.0.0",
-  "description": "i-payout AI Software Factory: one Azure Boards ticket to a tested, independently reviewed draft PR in Azure Repos, with plan and delivery approvals, isolated worktrees and an audit trail.",
+  "version": "4.0.0",
+  "description": "AI Software Factory blueprint for Claude: one Azure Boards ticket to a tested, independently reviewed draft PR in Azure Repos. Uses Microsoft's remote Azure DevOps MCP with each user's own Microsoft sign-in; no credentials or company data in the plugin.",
   "author": {
     "name": "David Gadyan"
   },
@@ -12,41 +12,17 @@
     "ticket-to-pr"
   ],
   "userConfig": {
-    "user_email": {
-      "type": "string",
-      "title": "Your Azure DevOps sign-in email",
-      "description": "The email you use to sign in to Azure DevOps. Tickets you start are assigned to it.",
-      "required": true
-    },
-    "auth": {
-      "type": "string",
-      "title": "Sign-in method",
-      "description": "browser = Microsoft work/school sign-in window (recommended). azcli = reuse your 'az login'. pat = Personal Access Token below, kept in the OS keychain (only for organizations owned by personal @gmail/@outlook accounts).",
-      "options": [
-        "browser",
-        "azcli",
-        "pat"
-      ],
-      "default": "browser"
-    },
-    "pat": {
-      "type": "string",
-      "title": "Personal Access Token (only if sign-in method = pat)",
-      "description": "Leave empty when you use browser sign-in. Scopes: Work Items Read & Write, Code Read & Write, Project and Team Read.",
-      "sensitive": true,
-      "default": ""
-    },
     "ado_org": {
       "type": "string",
-      "title": "Organization (optional override)",
-      "description": "Leave empty to use the team setting. The part after dev.azure.com/ in your Boards URL.",
-      "default": ""
+      "title": "Azure DevOps organization",
+      "description": "Your company's organization name (the part after dev.azure.com/). Ask your admin.",
+      "required": true
     },
-    "ado_project": {
+    "entra_client_id": {
       "type": "string",
-      "title": "Project (optional override)",
-      "description": "Leave empty to use the team setting.",
-      "default": ""
+      "title": "Company sign-in app ID",
+      "description": "Application (client) ID of your company's Microsoft Entra app for the Azure DevOps MCP server. Your admin gives you this (see docs/COMPANY_SETUP.md). It is not a secret.",
+      "required": true
     }
   },
   "license": "LicenseRef-Proprietary"

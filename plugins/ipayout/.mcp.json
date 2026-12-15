@@ -1,5 +1,16 @@
 {
   "mcpServers": {
+    "ado": {
+      "type": "http",
+      "url": "https://mcp.dev.azure.com/${user_config.ado_org}",
+      "headers": {
+        "X-MCP-Toolsets": "repos,wit"
+      },
+      "oauth": {
+        "clientId": "${user_config.entra_client_id}",
+        "callbackPort": 3118
+      }
+    },
     "factory": {
       "command": "node",
       "args": [
@@ -7,10 +18,6 @@
       ],
       "env": {
         "IPAYOUT_ADO_ORG": "${user_config.ado_org}",
-        "IPAYOUT_ADO_PROJECT": "${user_config.ado_project}",
-        "IPAYOUT_USER_EMAIL": "${user_config.user_email}",
-        "IPAYOUT_AUTH": "${user_config.auth}",
-        "IPAYOUT_PAT": "${user_config.pat}",
         "CLAUDE_PROJECT_DIR": "${CLAUDE_PROJECT_DIR}"
       }
     }

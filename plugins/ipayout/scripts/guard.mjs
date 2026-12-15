@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadSettings } from "./lib/settings.mjs";
 import { EDITABLE, RunStore } from "./lib/runs.mjs";
+import { readSession } from "./lib/session.mjs";
 
 const PROTECTED = ["main", "master", "develop", "release"];
 
@@ -58,11 +59,63 @@ export function checkContent(text) {
   return null;
 }
 
-export function checkAdo(tool, input) {
-  // Azure DevOps actions are factory tools now; merge/approve/complete do not exist. Keep a narrow safety net.
+// ---------- Azure DevOps (Microsoft remote MCP) gates: strict, session-scoped, default deny for writes ----------
+const ADO_READ_WITHOUT_SESSION = ["core_list_orgs", "core_list_projects", "core_list_project_teams", "repo_repository"];
+const ADO_WRITE = /_write$|^repo_create_branch$|^work_.*_write$|^pipelines_run|^wiki_upsert/;
+const strip = (r) => String(r || "").replace(/^refs\/heads\//, "");
+
+/** Returns a block reason or null for a call to the `ado` MCP server. */
+export function checkAdoGate(tool, input, session, runs) {
   const name = tool.split("__").pop();
-  if (name === "work_item_tags") return null;
-  return null;
+  if (!session) {
+    if (ADO_READ_WITHOUT_SESSION.includes(name) && !ADO_WRITE.test(name)) return null;
+    return "choose the organization and project first (/ipayout:start) — every Azure DevOps action is limited to them";
+  }
+  if (input.project && String(input.project).toLowerCase() !== session.project.toLowerCase()) {
+    return `this session is limited to project "${session.project}" (asked for "${input.project}") — run /ipayout:start to switch`;
+  }
+  const repoArg = input.repositoryId || input.repository || input.repositoryNameOrId;
+  if (repoArg && !session.repos.some((r) => [r.name, r.id].filter(Boolean).map((x) => String(x).toLowerCase()).includes(String(repoArg).toLowerCase()))) {
+    return `repository "${repoArg}" is not one of your repositories in ${session.project}`;
+  }
+  if (!ADO_WRITE.test(name)) return null; // reads inside the session are fine
+  const mine = runs.filter((r) => r.org?.toLowerCase() === session.org.toLowerCase() && r.project?.toLowerCase() === session.project.toLowerCase());
+  const byItem = (id) => mine.find((r) => Number(r.workItemId) === Number(id));
+  switch (name) {
+    case "wit_work_item_write":
+      if (input.action !== "update") return "only updates of the ticket you are working on are allowed (no create/batch/child)";
+      return byItem(input.id) ? null : `ticket #${input.id} has no active run in this session — start it with /ipayout:ticket`;
+    case "wit_work_item_comment_write":
+      return byItem(input.workItemId) ? null : `ticket #${input.workItemId} has no active run in this session`;
+    case "wit_work_item_link_write":
+      return input.action === "link_to_pull_request" && byItem(input.workItemId || input.id) ? null : "only linking the run's ticket to its pull request is allowed";
+    case "repo_create_branch": {
+      const run = mine.find((r) => r.plannedBranch && r.plannedBranch === strip(input.branchName));
+      if (!run) return "only the branch planned for an approved run can be created";
+      return run.state === "preparing_workspace" ? null : `branch is created right after plan approval (run is ${run.state})`;
+    }
+    case "repo_pull_request_write": {
+      if (input.action === "create") {
+        const run = mine.find((r) => r.workspace?.branch === strip(input.sourceRefName));
+        if (!run || run.state !== "creating_pull_request") return "a pull request is opened only for a run whose branch was pushed after review and delivery approval";
+        if (input.isDraft !== true) return "pull requests must be created as drafts (isDraft: true)";
+        if (input.autoComplete || input.bypassPolicy) return "auto-complete and policy bypass are not allowed";
+        return null;
+      }
+      if (input.action === "update_reviewers") {
+        const run = mine.find((r) => Number(r.evidence?.pr?.id) === Number(input.pullRequestId));
+        if (!run) return "reviewers can be added only to a pull request opened by a run in this session";
+        return input.reviewerAction && !/add/i.test(input.reviewerAction) ? "reviewers can only be added" : null;
+      }
+      return "only creating a draft pull request and adding reviewers are allowed — publishing, voting, completing and merging are human-only";
+    }
+    case "repo_pull_request_thread_write": {
+      const ok = mine.some((r) => Number(r.evidence?.pr?.id) === Number(input.pullRequestId) || Number(r.prId) === Number(input.pullRequestId));
+      return ok ? null : "comments only on pull requests of runs in this session";
+    }
+    default:
+      return `"${name}" is not allowed in the ipayout workflow`;
+  }
 }
 
 // ---------- workflow gates (AI Software Factory spec: AT-05, AT-06, AT-11, section 10.3) ----------
@@ -70,7 +123,7 @@ const GIT_WRITE = /\bgit\b[^|;&]*\b(commit|push|merge|rebase|reset|checkout|swit
 const SHELL_WRITE = /(^|[^>])>{1,2}(?!&)|\btee\b|\bsed\s+-i|\b(rm|mv|cp|touch|truncate|mkdir)\s/;
 
 /** Returns a block reason, or null. `ask` results are returned as {ask: reason}. */
-export function checkGates({ tool, input, cwd }, store, policy) {
+export function checkGates({ tool, input, cwd, session = null }, store, policy) {
   const fileTools = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
   if (fileTools[tool]) {
     const path = input[fileTools[tool]];
@@ -99,6 +152,9 @@ export function checkGates({ tool, input, cwd }, store, policy) {
       }
     }
     return null;
+  }
+  if (tool.startsWith("mcp__plugin_ipayout_ado__")) {
+    return checkAdoGate(tool, input, session, store.list({ active: true }));
   }
   const name = tool.split("__").pop();
   if (tool.includes("_factory__") && name === "process_add_review_state") {
@@ -135,11 +191,11 @@ function main() {
   else if (tool === "Write") reason = checkContent(String(input.content || ""));
   else if (tool === "Edit") reason = checkContent(String(input.new_string || ""));
   else if (tool === "MultiEdit") reason = checkContent((input.edits || []).map((e) => e.new_string || "").join("\n"));
-  else if (tool.startsWith("mcp__")) reason = checkAdo(tool, input);
   if (reason) block(reason);
 
   const settings = loadSettings();
-  const gate = checkGates({ tool, input, cwd: data.cwd }, new RunStore(settings.dataDir), settings.config);
+  const session = readSession(settings.dataDir, data.session_id);
+  const gate = checkGates({ tool, input, cwd: data.cwd, session }, new RunStore(settings.dataDir), settings.config);
   if (gate && typeof gate === "object") {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: gate.ask } }));
     process.exit(0);

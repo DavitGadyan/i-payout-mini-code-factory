@@ -1,6 +1,6 @@
 // Narrow git + check helpers used by the factory MCP server. No shell for git (argument arrays only).
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export function sh(cmd, args, { cwd, env, timeout = 120_000, input } = {}) {
@@ -137,4 +137,20 @@ export function changedFiles(run) {
 
 export function currentBranch(dir) {
   return git(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: dir }).out;
+}
+
+export const stripRef = (r) => String(r || "").replace(/^refs\/heads\//, "");
+
+/** First commit (README) for an empty remote repository, pushed with the user's own git sign-in. */
+export function initializeRepo({ settings, remoteUrl, readme, author, branch = "main" }) {
+  const dir = mkdtempSync(join(settings.dataDir, "init-"));
+  const who = author?.email ? ["-c", `user.name=${author.name || author.email}`, "-c", `user.email=${author.email}`] : [];
+  mustGit(["init", "-q", "-b", branch], { cwd: dir });
+  writeFileSync(join(dir, "README.md"), readme);
+  mustGit(["add", "README.md"], { cwd: dir });
+  mustGit([...who, "commit", "-q", "-m", "Initialize repository"], { cwd: dir });
+  mustGit(["push", remoteUrl, `${branch}:refs/heads/${branch}`], { cwd: dir, timeout: 300_000 });
+  const commit = mustGit(["rev-parse", "HEAD"], { cwd: dir });
+  rmSync(dir, { recursive: true, force: true });
+  return { branch: `refs/heads/${branch}`, commit };
 }

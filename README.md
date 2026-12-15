@@ -15,18 +15,21 @@ tab of **Claude Desktop**, with one command.
   → truthful report + audit trail (/ipayout:runs)
 ```
 
-No server, no new Azure resources, no extra model bill: it runs on each developer's Claude seat. One plugin
-MCP server does everything (Azure Boards, Azure Repos, git, workflow) on **one Microsoft sign-in** (device code,
-kept in the OS keychain — no localhost). Three agents: developer, **critic** (plan + delivery) and **reviewer**
-(code). A human always merges.
+**A blueprint for any company:** no organization, project, user or credential is built in. Azure DevOps is used
+through **Microsoft's remote Azure DevOps MCP server**; each user signs in with their own Microsoft account (Claude
+handles the sign-in), picks a project they can access, and every step is limited to that project, their
+repositories and an approved run. Sign-in lasts one session by default (shared laptops keep nothing).
+Three agents: developer, **critic** (plan + delivery), **reviewer** (code). A human always merges.
 
-## Quick start (developer)
-1. Install **Git** and **Node.js 20+**.
-2. Claude Desktop → Code tab → **+** → Plugins → Add marketplace:
-   `https://dev.azure.com/<org>/<project>/_git/i-payout-mini-code-factory` → install **ipayout**.
-3. Enter your Azure DevOps email when asked.
-4. Run `/ipayout:setup` → sign in with your work account → all rows PASS.
-5. Run `/ipayout:board`, then `/ipayout:ticket`.
+- Company admin: **[docs/COMPANY_SETUP.md](docs/COMPANY_SETUP.md)** (Entra app, publish, per-repo `.ipayout.json`).
+- Users: **[docs/INSTALL.md](docs/INSTALL.md)**.
+
+## Quick start (user)
+1. Install **Git** (+ Git Credential Manager on macOS) and **Node.js LTS**.
+2. Claude Desktop → Code tab → install **ipayout** from your company's plugin repo; enter the organization and the
+   company sign-in app ID (from your admin).
+3. `/ipayout:start` → sign in (`/mcp` → plugin:ipayout:ado → Authenticate) → pick your project.
+4. `/ipayout:board`, then `/ipayout:ticket`.
 
 Full steps for admin and developers: **[docs/INSTALL.md](docs/INSTALL.md)**.
 Demo: **[docs/DEMO.md](docs/DEMO.md)** · Specification: **[docs/SPECIFICATION.md](docs/SPECIFICATION.md)** · Spec compliance: **[docs/SPEC_COMPLIANCE.md](docs/SPEC_COMPLIANCE.md)**.
@@ -34,7 +37,8 @@ Demo: **[docs/DEMO.md](docs/DEMO.md)** · Specification: **[docs/SPECIFICATION.m
 ## Commands
 | Command | Purpose |
 |---|---|
-| `/ipayout:setup` | Checks prerequisites, sign-in, organization, project, board states, repos. |
+| `/ipayout:start` | Sign in (Microsoft, via the ado MCP), pick a project you can access, limit the session to it. |
+| `/ipayout:setup` | Readiness check: prerequisites, sign-in, project access, board states. |
 | `/ipayout:board` | Eligible tickets, in progress, answered questions, draft PRs, unfinished runs. |
 | `/ipayout:ticket [id]` | Ticket → approved plan → tested, reviewed draft PR (or questions to the author). |
 | `/ipayout:pr-fix <pr id>` | Act on PR review comments. |
@@ -47,23 +51,24 @@ Demo: **[docs/DEMO.md](docs/DEMO.md)** · Specification: **[docs/SPECIFICATION.m
 .claude-plugin/marketplace.json        marketplace "ipayout-tools"
 .ipayout.json                          allowlisted checks for this repo (read from the default branch)
 plugins/ipayout/
-  .claude-plugin/plugin.json           manifest + per-user options (email, sign-in, optional org/project)
-  config.json                          team policy: org, project, eligible filter, states, approvals, limits
-  .mcp.json                            one MCP server: factory (zero dependencies)
-  scripts/factory-mcp.mjs              Azure Boards/Repos tools, run state machine, worktree, checks, git, PR delivery
-  scripts/lib/signin.mjs, keystore.mjs one device-code sign-in, refresh token in the OS keychain
+  .claude-plugin/plugin.json           manifest + two options: organization, company sign-in app ID
+  config.json                          neutral policy only (no company data)
+  .mcp.json                            ado = Microsoft remote Azure DevOps MCP (user sign-in via Claude) + factory (local)
+  scripts/factory-mcp.mjs              session, run state machine, worktree, checks, git, change record (no credentials)
   scripts/lib/{settings,runs,git}.mjs  shared code
-  scripts/lib/ado.mjs                  Azure DevOps REST: board, tickets, repos, PRs, mentions, access, process
+  scripts/lib/session.mjs              per-session org/project/repos chosen by the user
+  scripts/lib/evidence.mjs             ticket/branch/PR results taken from real Azure DevOps responses
   scripts/lib/ledger.mjs               change-request records committed as changes/<requester>/…
-  scripts/guard.mjs                    PreToolUse: safety rules + workflow gates + approval dialogs
-  scripts/audit.mjs                    PostToolUse: audit trail
-  skills/{setup,board,ticket,pr-fix,runs,history,admin}/SKILL.md
+  scripts/guard.mjs                    PreToolUse: safety rules, Azure DevOps scope gates, workflow gates, approvals
+  scripts/audit.mjs                    PostToolUse: session context, Azure DevOps evidence, audit trail
+  scripts/session-end.mjs              SessionEnd: sign out (per-session policy), forget the session
+  skills/{start,setup,board,ticket,pr-fix,runs,history,admin}/SKILL.md
   agents/critic.md                     adversarial critic: plan before approval, result before delivery
   agents/reviewer.md                   independent read-only code reviewer, 13 policies, JSON decision
   reference/CONVENTIONS.md             tags, state mapping, PR rules, Definition of Ready
   tests/                               node --test plugins/ipayout/tests/*.test.mjs
 examples/payout-service/               demo FastAPI payout API (local example only — never pushed to product repos)
-docs/                                  SPECIFICATION, SPEC_COMPLIANCE, INSTALL, DEMO, source documents
+docs/                                  COMPANY_SETUP, INSTALL, SPECIFICATION, SPEC_COMPLIANCE, DEMO, source documents
 ```
 
 ## Change tracking

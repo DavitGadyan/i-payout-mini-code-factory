@@ -1,62 +1,45 @@
 ---
 name: ticket
-description: Implement one Azure Boards work item end to end - pick or read the ticket, clarify with the user, plan (checked by the critic, approved by the user), build in an isolated worktree, run checks, independent code review, final critique, user approval, push, draft PR with reviewers notified. Use for "/ipayout:ticket 123", "implement the next ticket", "work on ticket 123".
+description: Implement one Azure Boards work item of the selected project end to end - read it, clarify with the user, plan (challenged by the critic, approved by the user), create the branch and move the ticket in Azure DevOps, build in an isolated worktree, run checks, independent code review, final critique, user approval, push, draft PR with reviewers, ticket to review. Use for "/ipayout:ticket 123", "implement the next ticket".
 argument-hint: "[work item id]"
 ---
 
 # /ipayout:ticket — one ticket to a reviewed draft PR
 
-Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md` first. All tools below are `factory` tools.
-Call `status` (ORG, PROJECT, ME, policy, workspaceRoot). Show a stage marker per step: `[3/9 Plan] …`.
-Report only what tools confirmed.
+Read `${CLAUDE_PLUGIN_ROOT}/reference/CONVENTIONS.md`. `factory` `session_get`; none → `/ipayout:start` first.
+`ado` = Microsoft's Azure DevOps MCP (always pass `project` = session project). Stage markers: `[4/10 Plan] …`.
+Report only what tools returned.
 
-## 1. Ticket
-- `$ARGUMENTS` has an id → use it. Else `board_query` and filter eligible tickets (type in
-  `policy.eligible.work_item_types`, state category Proposed, unassigned, no Claude tags). One → propose it;
-  several → AskUserQuestion with the top 4; none → stop.
-- `work_item_get`. Stop if completed/removed or assigned to someone else / `claude-active` by someone else.
-- `run_start` (workItemId, title, `requestedBy` = createdBy, `requestedAt` = createdDate, `url`).
-  `resumed: true` → continue from its state (`/ipayout:runs` rules).
-
-## 2. Clarify → `run_update to: discovering_repository`
-Definition of Ready. Unclear → **AskUserQuestion** (≤4 questions, concrete options from the code/ticket,
-recommendation first, plus "Ask the ticket author"). Answers → `clarifications [{question, answer, by: ME}]`
-and the Clarified comment (`work_item_comment`). "Ask the author" → Questions comment with `mention`
-[author], `work_item_tags add needs-info`, `run_update to: blocked`, stop.
-
-## 3. Repository → `run_update repo:{name,id,remoteUrl,defaultBranch} to: planning`
-`repo:` tag → `repo_list`. No tag → AskUserQuestion with the repos; then `work_item_tags add repo:<name>`.
-`access_check`: repo needs `canDeliver`, work items `write`; else say exactly what is missing, `blocked`, stop.
-Empty repo (`empty: true`) → the plan must set `initializeRepo: true`.
-
-## 4. Plan → `run_update plan:{…} to: awaiting_plan_approval`
-`summary`, `acceptanceCriteria` (ticket + clarifications), `clarifications`, `changes` (exact files under one
-folder for this ticket), `checks [{name, run, cwd}]`, `risks`, `initializeRepo` if needed.
-- Launch the **ipayout:critic** agent (stage `plan`, runId) → `critique_record` with its JSON.
-  `block` → fix the plan (`run_update to: planning`, record again) or show it to the user.
-- Show plan + critic points, then AskUserQuestion "Approve this plan?" → Approve / Change something / Cancel.
-- Approve → `run_approve gate: plan` (Claude Code also asks to confirm). Cancel → `run_cancel`.
-
-## 5. Build
-- `initializeRepo` → `repo_initialize` (README with the ticket title).
-- `workspace_prepare` (repo, remoteUrl, defaultBranch) — moves the ticket to in progress itself; if it
-  refuses, show why and stop. Edit **only under `editHere`**, only the planned files.
-
-## 6. Checks
-`run_checks`. Show each command, exit code, key output. Fix until `allPassed: true`; never claim otherwise.
-
-## 7. Code review (limit `policy.review.max_fix_cycles`)
-Launch **ipayout:reviewer** (runId, ticket id, criteria, plan summary) → `review_record` as returned.
-`changes_requested` → fix → `run_checks` → review again. `blocked` → show findings, stop.
-
-## 8. Final critique and approval
-- `git_commit` (`#<id> <summary>`).
-- Launch **ipayout:critic** (stage `delivery`) → `critique_record`.
-- Show: files, checks, review, critic points. AskUserQuestion "Push and open a draft PR?" → Push / Fix first
-  / Not yet. Push → `run_approve gate: delivery`.
-
-## 9. Deliver
-- `git_push` (adds the change record). `pushed: false` → show error, stop.
-- `pr_create` (runId, description: ticket link, what changed, checks with exit codes, review decision and
-  findings, critic points, risks). It reuses an existing PR, adds and @mentions the reviewers, moves the
-  ticket to review and completes the run. Show its `report` verbatim.
+1. **Ticket** — id from `$ARGUMENTS`, else eligible tickets as in `/ipayout:board` (several → AskUserQuestion).
+   `ado` `wit_work_item` `get` (expand all) + `list_comments`. Stop if done/removed or claimed by someone else.
+   `factory` `run_start` (workItemId, title, requestedBy = CreatedBy {name,email}, requestedAt, url).
+2. **Clarify** → `run_update to: discovering_repository`. Definition of Ready; unclear → AskUserQuestion (≤4,
+   concrete options, recommendation first, + "Ask the ticket author"). Answers → plan `clarifications` and the
+   Clarified comment (`ado` `wit_work_item_comment_write`). "Ask the author" → Questions comment mentioning the
+   author, tag `needs-info` (`wit_work_item_write` update, keep other tags), `run_update to: blocked`, stop.
+3. **Repository** → `run_update repo:{name} to: planning`. From the `repo:` tag; it must be one of the session's
+   repositories (else AskUserQuestion with those, then add the tag). Read its `CLAUDE.md`, `README.md`,
+   `.ipayout.json` and the relevant code with `ado` `repo_file` (read-only). Empty repo → `initializeRepo: true`.
+4. **Plan** → `run_update plan:{summary, acceptanceCriteria, clarifications, changes (exact files, one folder),
+   checks [{name, run, cwd}], risks, initializeRepo?} to: awaiting_plan_approval`.
+   Launch **ipayout:critic** (stage plan) → `critique_record`. Show plan + critic points → AskUserQuestion
+   Approve / Change / Cancel → `factory` `run_approve gate: plan` (Claude Code asks to confirm).
+5. **Start in Azure DevOps** (the answers are recorded automatically and prove the user's write access):
+   - empty repo → `factory` `repo_initialize`;
+   - `ado` `repo_create_branch` (branchName = `plannedBranch`, source = default branch);
+   - `ado` `wit_work_item_write` update: State = first **InProgress**-category state of the type (from
+     `get_type`), add tag `claude-active`, AssignedTo = session user email.
+   Either fails → show the Azure DevOps error (usually a missing permission), `run_update to: blocked`, stop.
+6. **Build** — `factory` `workspace_prepare` → edit **only under `editHere`**, only planned files.
+7. **Checks** — `run_checks` until `allPassed: true` (show commands, exit codes).
+8. **Code review** — **ipayout:reviewer** → `review_record` (fix loop within the limit; `blocked` → stop).
+9. **Final critique and approval** — `git_commit`; **ipayout:critic** (stage delivery) → `critique_record`;
+   AskUserQuestion "Push and open a draft PR?" → `run_approve gate: delivery`.
+10. **Deliver** — `git_push` (adds the change record). Then `ado` `repo_pull_request_write` create:
+    `isDraft: true`, source = run branch, target = default branch, title `#<id> <title>`, `workItems: "<id>"`,
+    description (ticket, changes, checks with exit codes, review, critic points, risks, run id).
+    Reviewers = `.ipayout.json` `reviewers` + ticket author: `ado` `repo_pull_request_write` update_reviewers
+    (add) and a PR comment @mentioning them (`repo_pull_request_thread_write` create).
+    `run_update to: updating_work_item`. Ticket: State = first **Resolved**-category state if the type has one,
+    tags `-claude-active +in-review`, comment with the PR link (`wit_work_item_write`, `wit_work_item_comment_write`).
+    `run_update to: completed` → show `factory` `run_get` report verbatim.
