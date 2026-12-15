@@ -4,7 +4,9 @@
 import { spawn } from "node:child_process";
 import { deleteSecret, getSecret, keystoreName, setSecret } from "./keystore.mjs";
 
-export const CLIENT_ID = "0d50963b-7bb9-4fe7-94c7-a99af00b5136"; // Azure DevOps MCP public client
+// Microsoft first-party public client (Azure CLI): device code allowed, pre-authorized for Azure DevOps.
+// (The Azure DevOps MCP client starts device codes but cannot redeem them without a secret — AADSTS7000218.)
+export const CLIENT_ID = "04b07795-8ddb-461a-bbee-02f9e1bf7b46";
 const SCOPE = "499b84ac-1321-427f-aa17-267ca6975798/.default offline_access openid profile";
 const ZERO = "00000000-0000-0000-0000-000000000000";
 
