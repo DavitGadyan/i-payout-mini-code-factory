@@ -77,6 +77,8 @@ Step-by-step: [docs/COMPANY_SETUP.md](docs/COMPANY_SETUP.md).
 
 - Changes are delivered by creating or updating **text files**; deleting, renaming or binary files are left to a person.
 - The temporary local copy holds up to 400 files per repository (adjustable in `plugins/ipayout/config.json`).
+- **Approval mode** (plugin setting): *ask* (default) = one question before coding and one before delivery;
+  *auto* = no stops, except when the critic blocks, checks fail, the review isn't approved or the ticket is unclear.
 - Claude never publishes, approves or merges a PR.
 
 ## Repository
