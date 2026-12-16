@@ -116,3 +116,16 @@ export function changes(run, { exclude = [] } = {}) {
 export function isProbablyBinary(buf) {
   return buf.includes(0);
 }
+
+/** The repo's own settings (.ipayout.json) as imported into the scratch copy; {} when absent or invalid. */
+export function repoConfig(worktree) {
+  try { return JSON.parse(readFileSync(join(worktree, ".ipayout.json"), "utf8")); } catch { return {}; }
+}
+
+/** Repo-relative paths ("a/b.txt") that are outside the allowed folders (repo setting `paths`) and the change record. */
+export function outsidePaths(files, paths, ledgerDir) {
+  if (!Array.isArray(paths) || !paths.length) return [];
+  const norm = (p) => String(p).replace(/^\/+/, "");
+  const allowed = [...paths.map((p) => norm(p).replace(/\/?$/, "/")), `${norm(ledgerDir)}/`];
+  return files.map(norm).filter((f) => !allowed.some((a) => f.startsWith(a)));
+}

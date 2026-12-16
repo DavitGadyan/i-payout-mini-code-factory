@@ -63,3 +63,10 @@ test("audit hook never fails and records tool calls for the session's run", asyn
   assert.doesNotMatch(log, /abc\.def/);
   assert.ok(existsSync(join(data, "sessions", "s1.json")));
 });
+
+test("repo paths: only the project folder(s) and the change record may change", async () => {
+  const { outsidePaths } = await import("../scripts/lib/git.mjs");
+  assert.deepEqual(outsidePaths(["project/a.js", "changes/ann/x.md", "ai-factory/plugin/x.mjs", "README.md"], ["project/"], "changes"), ["ai-factory/plugin/x.mjs", "README.md"]);
+  assert.deepEqual(outsidePaths(["/project/a.js"], ["/project"], "changes"), []);
+  assert.deepEqual(outsidePaths(["anything.txt"], [], "changes"), [], "no paths setting = whole repository");
+});

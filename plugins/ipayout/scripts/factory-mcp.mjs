@@ -269,10 +269,11 @@ const TOOLS = {
       need(!missing.length, `not imported yet (${missing.length}): ${missing.slice(0, 15).join(", ")}${missing.length > 15 ? " …" : ""}`);
       run.workspace.baseRef = G.commitAll(run.workspace.worktree, `baseline ${run.plannedBranch} @ ${tree.commitId || "?"}`, session.user, { allowEmpty: true });
       run.workspace.skipped = [...skipped];
+      run.workspace.paths = Array.isArray(G.repoConfig(run.workspace.worktree).paths) ? G.repoConfig(run.workspace.worktree).paths : [];
       store.save(run);
       store.audit(run.id, { actor: "factory", event: "workspace_ready", files: tree.files.length, skipped: skipped.size, baseRef: run.workspace.baseRef });
       store.transition(run, "implementing", { actor: "factory", reason: "workspace imported", force: true });
-      return { state: "implementing", editHere: run.workspace.worktree, files: tree.files.length, skipped: [...skipped] };
+      return { state: "implementing", editHere: run.workspace.worktree, onlyChangeInside: run.workspace.paths.length ? run.workspace.paths : "whole repository", files: tree.files.length, skipped: [...skipped] };
     },
   },
 
@@ -366,6 +367,8 @@ const TOOLS = {
           run.ledger = writeLedger(run, LEDGER_DIR, G.changedFiles(run).filter((f) => !f.startsWith(`${LEDGER_DIR}/`)));
         }
         const list = G.changes(run);
+        const outside = G.outsidePaths(list.map((c) => c.path), ws.paths, LEDGER_DIR);
+        need(!outside.length, `changes outside the project folder(s) ${JSON.stringify(ws.paths)} (repo .ipayout.json paths): ${outside.join(", ")}`);
         const bad = list.filter((c) => c.status !== "A" && c.status !== "M");
         need(!bad.length, `the MCP can only create or update files; these need a human: ${bad.map((c) => `${c.status} ${c.path}`).join(", ")}`);
         const files = list.map((c) => {

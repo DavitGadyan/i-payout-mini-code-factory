@@ -136,6 +136,14 @@ export function checkGates({ tool, input, cwd, session = null }, store, policy) 
     if (!path) return null;
     const hit = store.findByPath(resolve(cwd || ".", path));
     if (!hit) return null;
+    const paths = hit.run.workspace?.paths || [];
+    if (hit.where === "worktree" && paths.length) {
+      const rel = resolve(cwd || ".", path).slice(hit.run.workspace.worktree.length + 1);
+      const ledger = policy.ledger?.dir || "changes";
+      if (!paths.map((p) => String(p).replace(/^\/+/, "").replace(/\/?$/, "/")).concat(`${ledger}/`).some((p) => rel.startsWith(p))) {
+        return `this repository only allows changes inside ${paths.join(", ")} (its .ipayout.json "paths")`;
+      }
+    }
     if (hit.where === "worktree" && !EDITABLE.includes(hit.run.state)) {
       return `run ${hit.run.id} is in state '${hit.run.state}'. Files can be edited only after the user approves the plan and before delivery`;
     }

@@ -32,7 +32,8 @@ Report only what tools returned.
      `get_type`), add tag `claude-active`, AssignedTo = session user email.
    Either fails → show the Azure DevOps error (usually a missing permission), `run_update to: blocked`, stop.
 6. **Build** — `factory` `workspace_prepare` → `ado` `repo_file` list_directory (recursive, version = planned
-   branch, versionType Branch) → `ado` `repo_file` get_content for every listed file (same version; skip binaries)
+   branch, versionType Branch; if the repo's `.ipayout.json` lists `paths`, list only those folders and also fetch
+   `/.ipayout.json` and `/CLAUDE.md`) → `ado` `repo_file` get_content for every listed file (same version; skip binaries)
    — the plugin writes each file into the workspace — → `factory` `workspace_ready` (skipped = binaries).
    Then edit **only under `editHere`**, only planned files.
 7. **Checks** — `run_checks` until `allPassed: true` (show commands, exit codes).
