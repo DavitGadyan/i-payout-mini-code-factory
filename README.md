@@ -35,17 +35,24 @@ Ticket ① → /ipayout:start ② → Microsoft sign-in ③ → pick your projec
 → draft PR + reviewers @mentioned ⑮ → ticket "In Review" ⑯ → human review & merge ⑰ (comments → /pr-fix ⑱)
 ```
 
-## Install on Claude Desktop (each user, ~5 minutes)
+## Install on Claude Desktop (each user, one command)
 
-1. Install **Node.js LTS** (nodejs.org) and **Git** (git-scm.com — only used locally). Restart Claude Desktop.
-2. Claude Desktop → **Code** tab → **Select folder** → a workspace folder, e.g. `Documents/ai-work`.
-3. Click **+** → **Plugins** → **Add marketplace** → paste your company's plugin repository URL → install
-   **ipayout** → enter your **Azure DevOps organization** name (the part after `dev.azure.com/`).
-4. Type **`/ipayout:start`** → sign in with your work account in the browser → pick your project.
-5. Type **`/ipayout:board`** to see what needs attention, then **`/ipayout:ticket`** (or just say *"implement the
-   next ticket"*).
+Download this folder (or the plugin repository), then run **one** installer. It checks and installs Node.js, Git
+and the `claude` command if they are missing, installs the plugin and sets your organization — no tokens, no
+repository access needed.
 
-More detail and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md).
+| Computer | Command (in the downloaded folder) |
+|---|---|
+| **Windows** | `powershell -ExecutionPolicy Bypass -File .\install.ps1` |
+| **macOS / Linux** | `./install.sh` |
+
+Add `--org <organization>` (Windows: `-Org <organization>`) or let the admin put it in `install-config.json`.
+`--check` only shows what is missing; `--uninstall` removes the plugin.
+
+Then: **Claude Desktop → Code tab → Select folder** (a work folder) → type **`/ipayout:start`** → sign in with your
+work account → pick your project → **`/ipayout:board`**, **`/ipayout:ticket`**.
+
+Manual install instead of the script: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Set it up for another organization (admin, once)
 
