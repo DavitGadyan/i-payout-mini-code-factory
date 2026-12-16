@@ -35,30 +35,25 @@ Ticket ① → /ipayout:start ② → Microsoft sign-in ③ → pick your projec
 → draft PR + reviewers @mentioned ⑮ → ticket "In Review" ⑯ → human review & merge ⑰ (comments → /pr-fix ⑱)
 ```
 
-## Install on Claude Desktop (each user, one command)
+## Install on Claude Desktop (each user, ~5 minutes)
 
-Download this folder (or the plugin repository), then run **one** installer. It checks and installs Node.js, Git
-and the `claude` command if they are missing, installs the plugin and sets your organization — no tokens, no
-repository access needed.
+1. Have **Node.js LTS** (nodejs.org) and **Git** (git-scm.com) installed — most developer laptops already do.
+   Restart Claude Desktop after installing them.
+2. Claude Desktop → **Code** tab → **Select folder** → a work folder (e.g. `Documents/ai-work`).
+3. Click **+** → **Plugins** → **Add marketplace** → enter **`DavitGadyan/ipayout-claude-plugin`** → **Browse plugins** → **ipayout** → **Install**.
+   (Typing works too: `/plugin marketplace add DavitGadyan/ipayout-claude-plugin` then `/plugin install ipayout@ipayout-tools`.)
+4. Claude asks for **Azure DevOps organization** — enter your company's organization (the part after `dev.azure.com/`).
+5. Start a new session → **`/ipayout:start`** → sign in with your work account → pick your project →
+   **`/ipayout:board`**, **`/ipayout:ticket`**.
 
-| Computer | Command (in the downloaded folder) |
-|---|---|
-| **Windows** | `powershell -ExecutionPolicy Bypass -File .\install.ps1` |
-| **macOS / Linux** | `./install.sh` |
-
-Add `--org <organization>` (Windows: `-Org <organization>`) or let the admin put it in `install-config.json`.
-`--check` only shows what is missing; `--uninstall` removes the plugin.
-
-Then: **Claude Desktop → Code tab → Select folder** (a work folder) → type **`/ipayout:start`** → sign in with your
-work account → pick your project → **`/ipayout:board`**, **`/ipayout:ticket`**.
-
-Manual install instead of the script: [docs/INSTALL.md](docs/INSTALL.md).
+Updates arrive from the same GitHub repository (Plugins → Manage → Update, or auto-update).
+More detail: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Set it up for another organization (admin, once)
 
 1. The Azure DevOps organization must be connected to **Microsoft Entra ID** (company orgs normally are).
-2. Copy this repository (at least `.claude-plugin/` and `plugins/ipayout/`) into a repository of your own — that
-   URL is what users add as the marketplace. Product repositories stay separate.
+2. Users install from **`DavitGadyan/ipayout-claude-plugin`**. To control updates yourself, fork it into your own repository and give users
+   that URL instead. Product repositories stay separate.
 3. Optional: install it for everyone through Claude managed settings (`extraKnownMarketplaces` + `enabledPlugins`).
 4. In each product repository, add `.ipayout.json` with the allowed check commands and the PR reviewers, and a
    `CLAUDE.md` with the repo's rules.

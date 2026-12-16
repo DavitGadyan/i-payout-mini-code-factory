@@ -27,18 +27,19 @@ Microsoft account organizations cannot use the Microsoft sign-in.
 The MCP server uses Microsoft's own sign-in app. If your tenant restricts user consent to apps, an admin grants
 consent once when the first user signs in (the sign-in page asks for it).
 
-## 3. Publish the plugin to your users
-1. Import this repository (or just `.claude-plugin/` + `plugins/ipayout/`) into a repository of your own, e.g.
-   `ai-factory-plugin` in Azure Repos. Product repositories stay separate.
-2. Users install it from Claude Desktop (Code tab → **+** → Plugins → Add marketplace → your repo URL) and enter
-   one value when asked: the **Azure DevOps organization**.
-3. Optional (Team/Enterprise plan): install for everyone with managed settings:
+## 3. Give the plugin to your users
+1. Users add the marketplace **`DavitGadyan/ipayout-claude-plugin`** in Claude Desktop (Code tab → **+** → Plugins → Add marketplace),
+   install **ipayout**, and enter your **Azure DevOps organization** when asked. Nothing company-specific is in the
+   plugin; that one value is all.
+2. Want to control updates? Fork the repository (GitHub, or import it into Azure Repos) and give users your copy's URL.
+3. Optional (Team/Enterprise plan): install it for everyone with managed settings:
    ```json
    {
-     "extraKnownMarketplaces": { "ai-factory": { "source": { "source": "git", "url": "<your plugin repo URL>", "ref": "main" }, "autoUpdate": true } },
+     "extraKnownMarketplaces": { "ipayout-tools": { "source": { "source": "github", "repo": "DavitGadyan/ipayout-claude-plugin" }, "autoUpdate": true } },
      "enabledPlugins": { "ipayout@ipayout-tools": true }
    }
    ```
+   Each user is still asked for the organization once.
 
 ## 4. Per product repository (by the team, normal PR)
 `.ipayout.json` on the default branch:

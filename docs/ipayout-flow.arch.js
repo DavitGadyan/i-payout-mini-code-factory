@@ -1,5 +1,4 @@
 /* ipayout AI Software Factory — current process flow (v5).
-   Update of the Phase 1 proposal diagram (docs/i-payout_phase1_proposal.pdf, page 1).
    Build: python3 ~/.claude/skills/architecture-design/scripts/build.py docs/ipayout-flow.arch.js -o docs/ipayout-flow-architecture.html --check */
 const ARCH = {
   title: 'ipayout AI Software Factory: ticket to reviewed draft PR',
@@ -190,5 +189,4 @@ const ARCH = {
     },
   },
 
-  credits: ['Updated from the i-payout Phase 1 proposal diagram (9 Dec 2026).'],
 };

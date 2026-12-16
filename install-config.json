@@ -1,4 +1,0 @@
-{
-  "_comment": "Company setting for the installer: your Azure DevOps organization. Leave empty to be asked.",
-  "ado_org": ""
-}

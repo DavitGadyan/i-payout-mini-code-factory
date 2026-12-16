@@ -1,19 +1,14 @@
 # User guide — ipayout in Claude Desktop
 
-Your admin has done the company setup (`docs/COMPANY_SETUP.md`) and tells you the **Azure DevOps organization**
-name. You need no tokens, no git setup and no passwords besides your own Microsoft sign-in.
+You need your company's **Azure DevOps organization** name (the part after `dev.azure.com/`). No tokens, no git
+setup and no passwords besides your own Microsoft sign-in.
 
-## Once per computer — the easy way
-Run the installer from the plugin folder: **Windows** `powershell -ExecutionPolicy Bypass -File .\install.ps1`,
-**macOS/Linux** `./install.sh`. It installs Node.js, Git and the `claude` command when missing, installs the plugin
-and sets the organization (from `--org` / `-Org` or `install-config.json`). Then continue with "Every session".
-
-## Once per computer — by hand
+## Once per computer
 1. Install **Node.js LTS** (nodejs.org) and **Git** (git-scm.com, used only locally for diffs). Restart Claude Desktop.
 2. Claude Desktop → **Code** tab → **Select folder** → a workspace folder (e.g. `Documents/ai-work`). Claude keeps a
    temporary copy of each ticket's code in it; your own folders are never touched.
-3. If the plugin is not already installed by your admin: **+** → Plugins → Add marketplace → the URL your admin
-   gave → install **ipayout** → enter the organization.
+3. If the plugin is not already installed by your admin: **+** → Plugins → Add marketplace → **`DavitGadyan/ipayout-claude-plugin`** (or the
+   repository your admin gave) → install **ipayout** → enter the organization when asked.
 
 ## Every session
 1. Type **`/ipayout:start`**.
