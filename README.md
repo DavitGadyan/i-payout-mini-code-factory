@@ -24,7 +24,7 @@ install.
 
 ## How it works
 
-Open **[docs/ipayout-flow-architecture.html](docs/ipayout-flow-architecture.html)** in a browser — an interactive
+Open **[docs/ipayout-phase1-architecture.html](docs/ipayout-phase1-architecture.html)** in a browser — an interactive
 map of the whole process (numbered steps on the arrows; hover an icon to highlight its flow, click for details,
 `+` tiles open to show their parts). It updates the original diagram in the Phase 1 proposal.
 
