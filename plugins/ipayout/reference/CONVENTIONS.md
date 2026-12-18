@@ -20,12 +20,15 @@
 ## Approval mode (`status.approvalMode`)
 - **ask** (default): exactly one question before coding (plan) and one before delivery. No extra confirmations.
 - **auto**: no stops at plan or delivery. Still stop and ask when the critic blocks, checks keep failing, the review
-  is blocked, or the ticket is unclear. A human always merges the PR.
+  is blocked, the ticket is unclear, or there is no reviewer candidate. A human always merges the PR.
 
 ## Reviewers
 Asked at delivery (multi-select): candidates come only from Azure DevOps — ticket author, recent PR reviewers and
 commit authors in the repo, the repo's optional `.ipayout.json` `reviewers` — or a name the user types (resolved with
-`core_get_identity_ids`). Never use an email from memory, git config or a guess. Auto mode: the ticket's author.
+`core_get_identity_ids`). Never use an email from memory, git config or a guess. The signed-in user is never a
+candidate. **A PR always gets at least one reviewer** (the factory enforces it). Default (and auto mode):
+`.ipayout.json` reviewers + the ticket's author, else the most frequent recent PR reviewer / commit author of the
+repo. No candidate → ask, even in auto mode.
 
 ## Asking the user
 Unclear requirements, repository, scope, review comments, and both approvals → **AskUserQuestion** with concrete
