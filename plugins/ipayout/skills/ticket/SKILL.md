@@ -17,8 +17,15 @@ Report only what tools returned.
    concrete options, recommendation first, + "Ask the ticket author"). Answers → plan `clarifications` and the
    Clarified comment (`ado` `wit_work_item_comment_write`). "Ask the author" → Questions comment mentioning the
    author, tag `needs-info` (`wit_work_item_write` update, keep other tags), `run_update to: blocked`, stop.
-3. **Repository** → `run_update repo:{name} to: planning`. From the `repo:` tag; it must be one of the session's
-   repositories (else AskUserQuestion with those, then add the tag). Read its `CLAUDE.md`, `README.md`,
+3. **Repository** → `run_update repo:{name} to: planning`. From the `repo:` tag if it names one of the session's
+   repositories — then no question. Only one session repository → use it and say so. Otherwise **recommend**:
+   for each session repository read (read-only, `ado`) `README.md`, `CLAUDE.md`, `.ipayout.json` (`repo_file`),
+   its top-level folders (`repo_file` list_directory, not recursive), recent PR titles (`repo_pull_request` list,
+   top 10), and which repo similar earlier tickets went to (`wit_query` wiql on `repo:` tags + similar title words,
+   top 20). Match the ticket's stack, area words and folders against each repo. One AskUserQuestion (also in auto
+   mode — a wrong repo is costly): best match first with "(Recommended)", every option with a one-line reason from
+   that evidence (e.g. "Python/Flask, has /api, ticket #2 went here"); only session repositories, never a guess
+   from memory. Then add the `repo:<name>` tag (keep other tags). Read its `CLAUDE.md`, `README.md`,
    `.ipayout.json` and the relevant code with `ado` `repo_file` (read-only). Empty repo (no default branch) → stop:
    "ask a project admin to initialize the repository with a README".
 4. **Plan** → `run_update plan:{summary, acceptanceCriteria, clarifications, changes (exact files, one folder),
